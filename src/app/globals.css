@@ -1,0 +1,357 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f4efe6;
+  --ink: #1c1915;
+  --muted: #6b6258;
+  --card: #fffaf3;
+  --line: #e4d8c8;
+  --accent: #9a3412;
+  --accent-2: #0f766e;
+  --wa: #075e54;
+}
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+  --font-sans: var(--font-sans);
+  --font-serif: var(--font-serif);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans), "Segoe UI", sans-serif;
+}
+
+a { color: inherit; }
+
+a.cta-btn,
+.cta-btn {
+  color: #ffffff !important;
+}
+
+.landing {
+  --land-bg: #f7f1e8;
+  --land-surface: #fffaf4;
+  --land-ink: #1c1915;
+  --land-muted: #5c534a;
+  --land-line: #e3d5c4;
+  --land-accent: #b4532a;
+  --land-accent-text: #9a4522;
+  --land-wa: #075e54;
+  min-height: 100dvh;
+  background: var(--land-bg);
+  color: var(--land-ink);
+  font-family: var(--font-sans), "Segoe UI", sans-serif;
+}
+
+.landing-header,
+.landing-hero,
+.landing-stats {
+  width: min(1120px, calc(100% - 40px));
+  margin-inline: auto;
+}
+
+.landing-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 22px 0 8px;
+}
+
+.landing-brand h1,
+.landing-copy h2,
+.landing-aside h3,
+.landing-stat-value {
+  font-family: var(--font-serif), "Times New Roman", serif;
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+.landing-brand h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.landing-kicker {
+  margin: 6px 0 0;
+  color: var(--land-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.landing-nav {
+  display: flex;
+  gap: 8px;
+}
+
+.landing-nav a,
+.landing-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border-radius: 10px;
+  text-decoration: none;
+  transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease, transform 120ms ease;
+}
+
+.landing-nav a {
+  padding: 0 14px;
+  border: 1px solid var(--land-line);
+  background: transparent;
+  color: var(--land-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.landing-nav a:hover {
+  background: #efe4d6;
+}
+
+.landing-hero {
+  display: grid;
+  gap: 36px;
+  padding: 28px 0 48px;
+}
+
+.landing-case {
+  margin: 0 0 12px;
+  color: var(--land-accent-text);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.landing-copy h2 {
+  margin: 0;
+  max-width: 18em;
+  font-size: clamp(2.15rem, 4.4vw, 3.4rem);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+}
+
+.landing-num,
+.landing-stat-value,
+.landing-lead,
+.landing-note {
+  font-variant-numeric: tabular-nums;
+}
+
+.landing-lead {
+  max-width: 65ch;
+  margin: 20px 0 0;
+  color: var(--land-muted);
+  font-size: 1.0625rem;
+  font-weight: 400;
+  line-height: 1.65;
+}
+
+.landing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 28px;
+}
+
+.landing-btn {
+  padding: 0 18px;
+  color: #ffffff;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.landing-btn-ink {
+  background: var(--land-ink);
+}
+
+.landing-btn-ink:hover {
+  background: #2c2722;
+  box-shadow: 0 8px 18px rgba(28, 25, 21, 0.16);
+}
+
+.landing-btn-accent {
+  background: var(--land-accent);
+}
+
+.landing-btn-accent:hover {
+  background: #9a4522;
+  box-shadow: 0 8px 18px rgba(180, 83, 42, 0.22);
+}
+
+.landing-btn-wa {
+  background: var(--land-wa);
+}
+
+.landing-btn-wa:hover {
+  background: #0a4f47;
+  box-shadow: 0 8px 18px rgba(7, 94, 84, 0.2);
+}
+
+.landing-nav a:active,
+.landing-btn:active {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.landing-nav a:focus-visible,
+.landing-btn:focus-visible {
+  outline: 2px solid var(--land-ink);
+  outline-offset: 3px;
+}
+
+.landing-note {
+  margin: 16px 0 0;
+  max-width: 65ch;
+  color: var(--land-muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.landing-note code {
+  color: var(--land-ink);
+  font-family: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.landing-aside {
+  padding: 4px 0 4px 22px;
+  border-left: 2px solid var(--land-accent);
+}
+
+.landing-aside h3 {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.landing-aside ul {
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.landing-aside li {
+  padding: 12px 0;
+  border-top: 1px solid var(--land-line);
+  color: var(--land-muted);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.landing-aside li:last-child {
+  border-bottom: 1px solid var(--land-line);
+}
+
+.landing-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 28px;
+  border-top: 1px solid var(--land-line);
+  border-bottom: 1px solid var(--land-line);
+}
+
+.landing-stat {
+  padding: 16px 12px 18px;
+}
+
+.landing-stat:nth-child(odd) {
+  border-right: 1px solid var(--land-line);
+}
+
+.landing-stat:nth-child(-n + 2) {
+  border-bottom: 1px solid var(--land-line);
+}
+
+.landing-stat-value {
+  font-size: 1.75rem;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.landing-stat-label {
+  margin-top: 4px;
+  color: var(--land-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+@media (min-width: 860px) {
+  .landing-hero {
+    grid-template-columns: minmax(0, 1.25fr) minmax(260px, 0.75fr);
+    align-items: start;
+    gap: 56px;
+    padding-top: 36px;
+  }
+
+  .landing-stats {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .landing-stat,
+  .landing-stat:nth-child(odd),
+  .landing-stat:nth-child(-n + 2) {
+    border-right: 1px solid var(--land-line);
+    border-bottom: 0;
+  }
+
+  .landing-stat:last-child {
+    border-right: 0;
+  }
+}
+
+@media (max-width: 639px) {
+  .landing-header,
+  .landing-hero,
+  .landing-stats {
+    width: min(1120px, calc(100% - 32px));
+  }
+
+  .landing-kicker {
+    font-size: 0.75rem;
+  }
+
+  .landing-stat-value {
+    font-size: 1.35rem;
+    white-space: nowrap;
+  }
+
+  .landing-actions {
+    display: grid;
+  }
+
+  .landing-btn {
+    width: 100%;
+  }
+
+  .landing-aside {
+    padding: 18px 0 0;
+    border-left: 0;
+    border-top: 2px solid var(--land-accent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-nav a,
+  .landing-btn {
+    transition: none;
+  }
+
+  .landing-nav a:active,
+  .landing-btn:active {
+    transform: none;
+  }
+}
