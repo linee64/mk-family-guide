@@ -281,7 +281,7 @@ async function main() {
     const { parseFormUrlEncoded, signatureMatchesAnyUrl, twilioCandidateUrls } = await import("../src/lib/twilio-sign");
     const token = "cyrillic-proxy-token";
     const raw = new URLSearchParams({
-      From: "whatsapp:+77017418716",
+      From: "whatsapp:+77002223344",
       Body: "Донер из курицы, без острого",
     }).toString();
     const params = parseFormUrlEncoded(raw);
@@ -336,7 +336,7 @@ async function main() {
     assert(/37[\s\u00a0]?280/.test(first.reply), first.reply);
     const second = await handleTurn({
       sessionId: id,
-      message: "Оформляем! Имя: Айдар, самовывоз на 19:00, оплата Kaspi",
+      message: "Оформляем! Имя: Темир, самовывоз на 19:00, оплата Kaspi",
       nowOverride: now,
     });
     assert(/22:45/.test(second.reply), second.reply);
@@ -357,12 +357,12 @@ async function main() {
       assert(!/Стол на 10 человек/.test(turn.reply), `group proposal repeated: ${turn.reply}`);
       if (turn.order?.id) {
         orderId = turn.order.id;
-        assert(turn.order.guestName === "Айдар", `name ${turn.order.guestName}`);
+        assert(turn.order.guestName === "Темир", `name ${turn.order.guestName}`);
         assert(turn.order.time === "22:40", `time ${turn.order.time}`);
         assert(turn.order.fulfillment === "pickup", `mode ${turn.order.fulfillment}`);
         assert(turn.order.payment === "kaspi", `payment ${turn.order.payment}`);
         assert(turn.order.warnings.some((w) => w.code === "vip"), "VIP flag missing");
-        assert(/Айдар/.test(turn.reply) && /22:40/.test(turn.reply) && /самовывоз/i.test(turn.reply) && /Kaspi/i.test(turn.reply), turn.reply);
+        assert(/Темир/.test(turn.reply) && /22:40/.test(turn.reply) && /самовывоз/i.test(turn.reply) && /Kaspi/i.test(turn.reply), turn.reply);
         break;
       }
     }
