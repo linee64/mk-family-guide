@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { ShoppingBag } from "lucide-react";
+import { ArrowRight, ArrowUpRight, ChevronDown, ChevronUp, Languages, ListChecks, ShieldCheck, ShoppingBag, Users, Wallet } from "lucide-react";
 import { AppHeader } from "@/components/app-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,21 +37,31 @@ type Rules = {
 const SCENARIOS = [
   {
     title: "Подбор по бюджету",
+    icon: Wallet,
     items: ["Накорми троих на 500 ₸", "Сәлем! Хочу что-нибудь азиатское, нас двое, до 7 000 ₸"],
   },
   {
     title: "На казахском",
+    icon: Languages,
     items: ["маган еки адамга бирдене, ащы емес, 7000 тг дейин"],
   },
   {
     title: "Аллергия и острота",
+    icon: ShieldCheck,
     items: ["Донер из курицы, без острого", "У ребёнка аллергия на орехи и молоко, точно нет?"],
   },
   {
     title: "Компания 10 человек",
+    icon: Users,
     items: ["Нас 10 человек, офисный обед, бюджет 40 000 ₸"],
   },
 ];
+
+function exampleLabel(text: string) {
+  return text.split(/(\d{1,3}(?: \d{3})+(?: [₸]| тг)?|\d+ тг дейин)/g).map((part, index) =>
+    index % 2 === 1 ? <span key={index} className="onboard-nowrap">{part}</span> : part
+  );
+}
 
 const JURY = [
   "Хочу пиццу с ананасами из Sarqyt",
@@ -85,6 +95,7 @@ export default function ChatPage() {
   const [ready, setReady] = useState(false);
 
   const started = messages.some((message) => message.role === "user");
+  const onboardStep = cart.length > 0 ? 3 : started ? 2 : 1;
 
   async function loadCart() {
     const res = await fetch("/api/cart", { credentials: "include" });
@@ -293,36 +304,76 @@ export default function ChatPage() {
             {!ready ? <p className="chat-empty">Загружаем диалог…</p> : null}
             {ready && !started ? (
               <div className="onboard">
-                <h2>Как сделать заказ</h2>
-                <ol>
-                  <li>1. Напишите блюдо, бюджет или число гостей</li>
-                  <li>2. Добавьте найденные позиции в корзину</li>
-                  <li>3. Проверьте доставку по ресторанам и оформите заказ</li>
+                <div className="onboard-heading">
+                  <h2>Как сделать заказ</h2>
+                  <span className="onboard-progress">Шаг {onboardStep} из 3</span>
+                </div>
+                <ol className="onboard-steps">
+                  {[
+                    { title: "Напишите запрос", hint: "Блюдо, бюджет или число гостей" },
+                    { title: "Добавьте в корзину", hint: "Кнопкой «+ В корзину» или словами «добавьте два блюда»" },
+                    { title: "Оформите заказ", hint: "Доставка по ресторанам, адрес и время" },
+                  ].map((step, index) => (
+                    <li
+                      key={step.title}
+                      className={onboardStep === index + 1 ? "onboard-step is-active" : "onboard-step"}
+                      aria-current={onboardStep === index + 1 ? "step" : undefined}
+                    >
+                      <span className="onboard-number" aria-hidden="true">{index + 1}</span>
+                      <div className="onboard-step-copy">
+                        <strong>{step.title}</strong>
+                        <p>{step.hint}</p>
+                      </div>
+                      {index < 2 ? (
+                        <span className="onboard-connector" aria-hidden="true"><ArrowRight size={16} /></span>
+                      ) : null}
+                    </li>
+                  ))}
                 </ol>
-                <div className="scenario-grid">
-                  {SCENARIOS.map((group) => (
-                    <section key={group.title} className="scenario-group">
-                      <h3>{group.title}</h3>
-                      <div className="preview-chips" style={{ padding: 0 }}>
-                        {group.items.map((item) => (
-                          <button key={item} type="button" className="chip" onClick={() => void send(item)}>
-                            {item}
+
+                <section className="onboard-examples" aria-labelledby="onboard-examples-title">
+                  <div className="onboard-examples-heading">
+                    <h3 id="onboard-examples-title">Попробуйте пример — нажмите, чтобы отправить</h3>
+                  </div>
+                  <div className="onboard-scenarios">
+                    {SCENARIOS.map((group) => (
+                      <section key={group.title} className="scenario-group onboard-scenario">
+                        <h3><group.icon size={16} aria-hidden="true" />{group.title}</h3>
+                        <div className="onboard-chips">
+                          {group.items.map((item) => (
+                            <button key={item} type="button" className="onboard-chip" onClick={() => void send(item)}>
+                              <span>{exampleLabel(item)}</span>
+                              <ArrowUpRight size={17} aria-hidden="true" />
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                  <div className="onboard-jury">
+                    <button
+                      type="button"
+                      className="ui-btn ui-btn-secondary onboard-jury-toggle"
+                      aria-expanded={showJury}
+                      aria-controls="onboard-jury-list"
+                      onClick={() => setShowJury((v) => !v)}
+                    >
+                      <ListChecks size={17} aria-hidden="true" />
+                      <span>{showJury ? "Скрыть тесты для жюри" : `Все тесты для жюри (${JURY.length})`}</span>
+                      {showJury ? <ChevronUp size={17} aria-hidden="true" className="onboard-jury-chevron" /> : <ChevronDown size={17} aria-hidden="true" className="onboard-jury-chevron" />}
+                    </button>
+                    {showJury ? (
+                      <div id="onboard-jury-list" className="onboard-jury-list">
+                        {JURY.map((chip) => (
+                          <button key={chip} type="button" className="onboard-chip" onClick={() => void send(chip)}>
+                            <span>{exampleLabel(chip)}</span>
+                            <ArrowUpRight size={17} aria-hidden="true" />
                           </button>
                         ))}
                       </div>
-                    </section>
-                  ))}
-                </div>
-                <button type="button" className="jury-toggle" onClick={() => setShowJury((v) => !v)}>
-                  {showJury ? "Скрыть тесты для жюри" : `Все тесты для жюри (${JURY.length})`}
-                </button>
-                {showJury ? (
-                  <div className="preview-chips jury-list">
-                    {JURY.map((chip) => (
-                      <button key={chip} type="button" className="chip" onClick={() => void send(chip)}>{chip}</button>
-                    ))}
+                    ) : null}
                   </div>
-                ) : null}
+                </section>
               </div>
             ) : null}
 
