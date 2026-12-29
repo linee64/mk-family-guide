@@ -408,6 +408,7 @@ export default function ChatPage() {
 
   return (
     <div className="chat-app wx-app">
+      <div className="topbar">
       <div className="shell">
         <AppHeader
           extra={
@@ -416,6 +417,7 @@ export default function ChatPage() {
             </button>
           }
         />
+      </div>
       </div>
 
       <div className="chat-layout wx-layout">

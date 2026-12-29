@@ -23,7 +23,8 @@ export default function Home() {
 
   return (
     <main className="landing">
-      <div className="shell">
+      <div className="topbar">
+        <div className="shell">
         <header className="site-header">
           <Link href="/" className="brand-lockup">
             <strong>MK Family</strong>
@@ -35,7 +36,10 @@ export default function Home() {
             <Link href="/admin" className="app-nav-link">Кабинет</Link>
           </nav>
         </header>
+        </div>
+      </div>
 
+      <div className="shell">
         <section className="hero">
           <div className="hero-copy">
             <h1>
