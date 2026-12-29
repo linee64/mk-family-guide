@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { denyUnlessAdmin, methodNotAllowed } from "@/lib/admin-guard";
-import { listLostDemand, listOrders, loadStore, setIncludeDemo } from "@/lib/store";
+import { buildDashboard } from "@/lib/dashboard";
+import { listLostDemand, listOrders, listSessions, loadStore, setIncludeDemo } from "@/lib/store";
 
 export const runtime = "nodejs";
 
@@ -16,6 +17,12 @@ async function payload() {
   const saved = Math.round(revenue * 0.3);
   const cross = orders.filter((o) => o.restaurants.length > 1).reduce((s, o) => s + o.total, 0);
   const lostSum = lost.reduce((s, x) => s + x.estimated_kzt, 0);
+  const sessions = await listSessions();
+  const dashboard = buildDashboard({
+    orders: await listOrders(false),
+    lostDemand: await listLostDemand(false),
+    sessions,
+  });
   return {
     includeDemoSeed: store.includeDemoSeed,
     demoMarked: true,
@@ -27,6 +34,12 @@ async function payload() {
       live_orders: liveOrders.length,
     },
     lostDemand: lost,
+    dashboard,
+    channels: {
+      web: true,
+      whatsapp: Boolean(process.env.TWILIO_AUTH_TOKEN?.trim()),
+      llm: Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
+    },
   };
 }
 

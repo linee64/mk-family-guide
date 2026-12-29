@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
+    "lucide-react": "^1.96.0",
+    "motion": "^15.0.3",
     "next": "15.5.9",
     "openai": "^7.82.1",
     "pg": "^8.23.1",

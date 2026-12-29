@@ -386,6 +386,11 @@ export async function listLostDemand(includeDemo = true): Promise<LostDemand[]> 
     : store.lostDemand.filter((o) => !o.demo);
 }
 
+export async function listSessions(): Promise<Session[]> {
+  const store = await loadStore();
+  return Object.values(store.sessions);
+}
+
 export async function listRules(): Promise<OperatorRule[]> {
   return (await loadStore()).rules;
 }

@@ -6,15 +6,21 @@ import {
   readWebSessionId,
   signValue,
 } from "@/lib/auth";
+import { cartSnapshot } from "@/lib/cart";
 import { getSession } from "@/lib/store";
 
 export const runtime = "nodejs";
 
 function publicSession(session: Awaited<ReturnType<typeof getSession>>) {
   if (!session || session.channel !== "web" || !session.id.startsWith("web-")) return null;
+  const snapshot = cartSnapshot(session);
   return {
     language: session.language,
     cart: session.cart,
+    cartView: snapshot.cart,
+    delivery: snapshot.delivery,
+    zone: snapshot.zone,
+    rules: snapshot.rules,
     messages: session.messages,
   };
 }
