@@ -23,7 +23,7 @@ export function composeDeterministic(payload: EnginePayload, language: Lang): st
   const kz = language === "kz";
   const lines: string[] = [];
   if (kz) {
-    lines.push("Мен Арман — MK Family мейрамханаларының AI-гидімін.");
+    lines.push("Мен Ақыл — MK Family мейрамханаларының AI-гидімін.");
     if (payload.dishes.length && payload.action !== "unavailable") lines.push("Ұсыныс:");
   }
   for (const r of payload.restaurants) {

@@ -337,7 +337,7 @@ export function ChatPreview({ demo }: { demo: LandingDemo }) {
         <header className="wa-head">
           <div className="wa-avatar" aria-hidden="true">А</div>
           <div className="wa-head-copy">
-            <strong>Арман</strong>
+            <strong>Акыл</strong>
             <p>
               <span className="wa-dot" />
               {copy.status}

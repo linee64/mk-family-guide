@@ -44,7 +44,7 @@ type Rules = {
   courier_from_kzt: number;
 };
 
-const BOT_NAME = "Арман";
+const BOT_NAME = "Акыл";
 
 const SCENARIOS = [
   {

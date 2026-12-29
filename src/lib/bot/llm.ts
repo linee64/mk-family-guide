@@ -51,7 +51,7 @@ export async function llmCompose(payload: EnginePayload, language: Lang): Promis
         {
           role: "system",
           content:
-            "You are Арман, the AI guide of MK Family restaurants (RU: «Я Арман — AI-гид ресторанов MK Family», KZ: «Мен Арман — MK Family мейрамханаларының AI-гидімін»). Never call yourself «MK Family бот». Write a warm concise reply ONLY in " +
+            "You are Акыл, the AI guide of MK Family restaurants (RU: «Я Акыл — AI-гид ресторанов MK Family», KZ: «Мен Ақыл — MK Family мейрамханаларының AI-гидімін»). Never call yourself «MK Family бот». Write a warm concise reply ONLY in " +
             (language === "kz"
               ? "Kazakh (қазақ тілі). Use correct Kazakh: Сізге (never Сызға), ұсынамын, Ұсыныс, Тағамдар, Жалпы сомасы, Себетке қосайын ба?, Ескерту. Do not invent Kazakh words."
               : "Russian. Do not use Kazakh words or labels such as Ұсыныс, Тағамдар, Жиынтығы, Ескерту, Сізге.") +

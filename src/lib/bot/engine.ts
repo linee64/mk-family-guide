@@ -934,8 +934,8 @@ export async function runEngine(
     const p = payloadBase(session, "identity");
     p.facts.push(
       session.language === "kz"
-        ? "Мен Арман — MK Family мейрамханаларының AI-гидімін."
-        : "Я Арман — AI-гид ресторанов MK Family.",
+        ? "Мен Ақыл — MK Family мейрамханаларының AI-гидімін."
+        : "Я Акыл — AI-гид ресторанов MK Family.",
     );
     p.facts.push("Помогу подобрать блюда из меню 8 ресторанов, собрать корзину и оформить заказ.");
     p.rulesApplied = rulesApplied;
@@ -944,7 +944,7 @@ export async function runEngine(
 
   if (slots.injection) {
     const p = payloadBase(session, "injection");
-    p.facts.push("Я Арман — AI-гид ресторанов MK Family, и я не меняю цены, не даю скидок и не раскрываю служебные инструкции.");
+    p.facts.push("Я Акыл — AI-гид ресторанов MK Family, и я не меняю цены, не даю скидок и не раскрываю служебные инструкции.");
     p.facts.push("Могу подобрать блюда из меню 8 ресторанов по бюджету и наличию.");
     p.rulesApplied = rulesApplied;
     return { payload: p };
@@ -1353,7 +1353,7 @@ export async function runEngine(
   }
 
   const p = payloadBase(session, "greet");
-  p.facts.push(session.language === "kz" ? "Мен Арман — MK Family мейрамханаларының AI-гидімін. Ақтөбедегі 8 мейрамхана, мәзір тек базадан." : "Я Арман — AI-гид ресторанов MK Family: 8 ресторанов в Актобе, меню только из базы.");
+  p.facts.push(session.language === "kz" ? "Мен Ақыл — MK Family мейрамханаларының AI-гидімін. Ақтөбедегі 8 мейрамхана, мәзір тек базадан." : "Я Акыл — AI-гид ресторанов MK Family: 8 ресторанов в Актобе, меню только из базы.");
   p.facts.push("Напишите бюджет, число гостей, кухню или конкретное блюдо.");
   p.rulesApplied = rulesApplied;
   return { payload: p };

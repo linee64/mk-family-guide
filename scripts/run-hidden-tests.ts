@@ -602,11 +602,11 @@ async function main() {
     assert(r.payload.dishes.some((d) => d.restaurant === "Taksim Fast Food"), "no Taksim doner offered");
   });
 
-  await run("regression: bot introduces itself as Арман", async () => {
+  await run("regression: bot introduces itself as Акыл", async () => {
     const r = await handleTurn({ sessionId: sid("reg-who"), message: "кто ты?" });
-    assert(/Арман/.test(r.reply), r.reply);
+    assert(/Акыл/.test(r.reply), r.reply);
     const g = await handleTurn({ sessionId: sid("reg-hi"), message: "привет" });
-    assert(/Арман/.test(g.reply) && !/MK Family бот/i.test(g.reply), g.reply);
+    assert(/Акыл/.test(g.reply) && !/MK Family бот/i.test(g.reply), g.reply);
   });
 
   await run("regression: quick order builds ready set within budget", async () => {
