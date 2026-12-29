@@ -1057,13 +1057,8 @@ export async function runEngine(
     const cheap = cheapestMains(3);
     const people = slots.headcount ?? 3;
     const budget = slots.budgetKzt ?? 500;
-    p.facts.push(
-      `Накормить ${people} человек на ${formatKzt(budget)} нельзя: это ${formatKzt(Math.floor(budget / people))} на человека.`,
-    );
-
-    p.facts.push(
-      `Даже ${people} × ${cheap[0].name} = ${formatKzt(cheap[0].price_kzt * people)}, это больше бюджета. Скидок бот не делает.`,
-    );
+    const askedDiscount = /скидк|арзан/.test(folded);
+    const discountNote = askedDiscount ? " Скидок я не делаю." : "";
     const satisfying = allItems()
       .filter((i) => !i.upsell_kind && /донер|сэндвич|бургер|шаурм|дурум/i.test(i.name) && !/бокс|комбо/i.test(i.name))
       .filter((i) => !/соус/i.test(i.category))
@@ -1071,10 +1066,12 @@ export async function runEngine(
     const option = satisfying[0];
     if (option) {
       p.facts.push(
-        `Самый доступный сытный вариант на ${people}: ${option.name} из ${option.restaurant} — ${formatKzt(option.price_kzt)} × ${people} = ${formatKzt(option.price_kzt * people)}.`,
+        "На " + formatKzt(budget) + " на " + people + " человек в меню ничего нет, но вот самый выгодный сытный вариант: " + option.name + " (" + option.restaurant + ") × " + people + " = " + formatKzt(option.price_kzt * people) + "." + discountNote,
       );
+      p.questions.push("Добавить в корзину?");
       p.dishes.push(dishFact(option));
     } else {
+      p.facts.push("На " + formatKzt(budget) + " на " + people + " человек в меню ничего нет." + discountNote);
       for (const c of cheap) p.dishes.push(dishFact(c));
     }
     await logLost(session, folded, "budget", budget);

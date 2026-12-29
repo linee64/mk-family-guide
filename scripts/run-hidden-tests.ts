@@ -646,7 +646,7 @@ async function main() {
 
   await run("regression: 500 for three proposes cheapest satisfying option", async () => {
     const r = await handleTurn({ sessionId: sid("reg-500"), message: "Накорми троих на 500 ₸" });
-    assert(/нельзя/.test(r.reply), r.reply);
+    assert(/ничего нет|больше бюджета/.test(r.reply), r.reply);
     assert(/сытный вариант/.test(r.reply) && /× 3|=/.test(r.reply), r.reply);
     assert(!/Соус сырный/.test(r.reply), "sauce proposed: " + r.reply);
   });
