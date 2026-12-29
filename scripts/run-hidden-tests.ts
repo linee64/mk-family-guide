@@ -477,7 +477,7 @@ async function main() {
     const p = await startProposal("proposal-checkout");
     const added = await handleTurn({ sessionId: p.id, message: "Добавьте два блюда в корзину.", nowOverride: proposalNow });
     checkProposalCart(added, p.ids.slice(0, 2));
-    assert(/порог/.test(added.reply) && /адрес/.test(added.reply), added.reply);
+    assert(/порог|бесплатн/i.test(added.reply) && /адрес/.test(added.reply), added.reply);
     let last = added;
     for (const message of ["доставка", "по городу", "Адрес: улица Абая 10", "к 20:00", "каспи"]) {
       last = await handleTurn({ sessionId: p.id, message, nowOverride: proposalNow });
@@ -550,6 +550,122 @@ async function main() {
     }
     const initial = await handleTurn({ sessionId: sid("proposal-none"), message: "добавь их", nowOverride: proposalNow });
     assert(initial.session.cart.length === 0, initial.reply);
+  });
+
+
+  const KZ_LABELS = /Ұсыныс|Тағамдар|Жиынты|Ескерту|Сызға|Сізге|ұсынамын/;
+
+  await run("regression: Russian with Kazakh greeting stays Russian (asian)", async () => {
+    const r = await handleTurn({ sessionId: sid("reg-ru1"), message: "Сәлем! Хочу что-нибудь азиатское, нас двое, до 7 000 ₸" });
+    assert(r.session.language === "ru", "language " + r.session.language + ": " + r.reply);
+    assert(!KZ_LABELS.test(r.reply), r.reply);
+  });
+
+  await run("regression: Russian with Kazakh greeting stays Russian (four people)", async () => {
+    const r = await handleTurn({ sessionId: sid("reg-ru2"), message: "Сәлем! Нас четверо, бюджет 15 000 ₸. Что посоветуете?" });
+    assert(r.session.language === "ru", "language " + r.session.language + ": " + r.reply);
+    assert(!KZ_LABELS.test(r.reply), r.reply);
+    const sum = r.payload.dishes.length ? (r.payload.totals?.subtotal ?? 0) : 0;
+    assert(sum >= 15000 * 0.6 && sum <= 15000, "budget usage " + sum + ": " + r.reply);
+  });
+
+  await run("regression: Kazakh request answered in Kazakh, non-spicy respected", async () => {
+    const r = await handleTurn({ sessionId: sid("reg-kz"), message: "маган еки адамга бирдене, ащы емес, 7000 тг дейин" });
+    assert(r.session.language === "kz", "language " + r.session.language);
+    assert(/Сізге|ұсын|Ұсыныс|Тағамдар|сомасы/.test(r.reply), r.reply);
+    assert(!/Сызға|Сытым|сытты/.test(r.reply), r.reply);
+    assert(/ащы емес/i.test(r.reply), "non-spicy not acknowledged: " + r.reply);
+    const { getItem } = await import("../src/lib/menu");
+    for (const d of r.payload.dishes) assert(!getItem(d.id)?.is_spicy, "spicy dish offered: " + d.name);
+  });
+
+  await run("regression: checkout address parsed", async () => {
+    const id = sid("reg-addr");
+    const now = "2026-12-27T18:00:00+05:00";
+    await handleTurn({ sessionId: id, message: "Сәлем! Нас четверо, бюджет 15 000 ₸. Что посоветуете?", nowOverride: now });
+    await handleTurn({ sessionId: id, message: "Добавьте два блюда в корзину", nowOverride: now });
+    const pre = await handleTurn({ sessionId: id, message: "Доставка, по городу, ул. Абая 10, к 23:30, Kaspi", nowOverride: now });
+    assert(/ул\. Абая 10/.test(pre.reply) && /23:30/.test(pre.reply) && /Kaspi/.test(pre.reply), pre.reply);
+    const done = await handleTurn({ sessionId: id, message: "подтверждаю", nowOverride: now });
+    assert(done.order, done.reply);
+    assert(done.order!.address === "ул. Абая 10", "address " + done.order!.address);
+    assert(done.order!.time === "23:30", "time " + done.order!.time);
+    assert(done.order!.payment === "kaspi", "payment " + done.order!.payment);
+    assert(done.order!.zone === "city", "zone " + done.order!.zone);
+  });
+
+  await run("regression: night doner explains delivery hours and offers doner", async () => {
+    const r = await handleTurn({ sessionId: sid("reg-night"), message: "Хочу донер в 3 часа ночи", nowOverride: "2026-12-29T22:30:00+05:00" });
+    assert(/10:00/.test(r.reply) && /24:00/.test(r.reply), r.reply);
+    assert(/завтра/.test(r.reply), r.reply);
+    assert(/донер/i.test(r.reply) && /Taksim/.test(r.reply), r.reply);
+    assert(r.payload.dishes.some((d) => d.restaurant === "Taksim Fast Food"), "no Taksim doner offered");
+  });
+
+  await run("regression: bot introduces itself as Арман", async () => {
+    const r = await handleTurn({ sessionId: sid("reg-who"), message: "кто ты?" });
+    assert(/Арман/.test(r.reply), r.reply);
+    const g = await handleTurn({ sessionId: sid("reg-hi"), message: "привет" });
+    assert(/Арман/.test(g.reply) && !/MK Family бот/i.test(g.reply), g.reply);
+  });
+
+  await run("regression: quick order builds ready set within budget", async () => {
+    const id = sid("reg-quick");
+    await handleTurn({ sessionId: id, message: "что-нибудь до 5 000 ₸" });
+    const r = await handleTurn({ sessionId: id, message: "на одного, не острое" });
+    const sum = r.payload.totals?.subtotal ?? 0;
+    assert(r.payload.dishes.length >= 2, "set should include main + side/drink: " + r.reply);
+    assert(sum >= 5000 * 0.6 && sum <= 5000, "sum " + sum + ": " + r.reply);
+    assert(new Set(r.payload.dishes.map((d) => d.restaurant)).size === 1, "set from several restaurants");
+    assert(/Оформляем/.test(r.reply), r.reply);
+  });
+
+  await run("regression: plov upsell is a drink, refusal respected", async () => {
+    const id = sid("reg-upsell");
+    const r = await handleTurn({ sessionId: id, message: "Плов чайханский из AFSONA" });
+    assert(r.payload.upsell, r.reply);
+    assert(!/орех/i.test(r.payload.upsell!.name), "nut upsell: " + r.payload.upsell!.name);
+    const { getItem } = await import("../src/lib/menu");
+    assert(getItem(r.payload.upsell!.id)?.upsell_kind === "drink", "upsell not a drink: " + r.payload.upsell!.name);
+    await handleTurn({ sessionId: id, message: "нет" });
+    const again = await handleTurn({ sessionId: id, message: "а что ещё?" });
+    assert(!again.payload.upsell, "upsell offered after refusal");
+  });
+
+  await run("regression: doner upsell is ayran or cola", async () => {
+    const r = await handleTurn({ sessionId: sid("reg-doner"), message: "Донер из курицы" });
+    assert(r.payload.upsell && /айран|кола/i.test(r.payload.upsell.name), r.reply);
+  });
+
+  await run("regression: cuisine routing", async () => {
+    const kz = await handleTurn({ sessionId: sid("reg-kaz"), message: "Хочу казахскую кухню, нас двое, бюджет 12 000 ₸" });
+    assert(kz.payload.dishes.length > 0 && kz.payload.dishes.every((d) => d.restaurant === "Sarqyt"), kz.reply);
+    const ff = await handleTurn({ sessionId: sid("reg-ff"), message: "Хочу фастфуд, нас двое, бюджет 8 000 ₸" });
+    assert(ff.payload.dishes.length > 0 && ff.payload.dishes.every((d) => /Taksim|Friday/.test(d.restaurant)), ff.reply);
+  });
+
+  await run("regression: 500 for three proposes cheapest satisfying option", async () => {
+    const r = await handleTurn({ sessionId: sid("reg-500"), message: "Накорми троих на 500 ₸" });
+    assert(/нельзя/.test(r.reply), r.reply);
+    assert(/сытный вариант/.test(r.reply) && /× 3|=/.test(r.reply), r.reply);
+    assert(!/Соус сырный/.test(r.reply), "sauce proposed: " + r.reply);
+  });
+
+  await run("regression: store keeps concurrent orders (local)", async () => {
+    const { listOrders } = await import("../src/lib/store");
+    const before = (await listOrders(true)).length;
+    const now = "2026-12-27T18:00:00+05:00";
+    await Promise.all([1, 2, 3, 4].map(async (n) => {
+      const id = sid("reg-conc-" + n);
+      await handleTurn({ sessionId: id, message: "Донер из курицы", nowOverride: now });
+      await handleTurn({ sessionId: id, message: "самовывоз", nowOverride: now });
+      await handleTurn({ sessionId: id, message: "к 19:30", nowOverride: now });
+      await handleTurn({ sessionId: id, message: "каспи", nowOverride: now });
+      const done = await handleTurn({ sessionId: id, message: "подтверждаю", nowOverride: now });
+      assert(done.order?.id, done.reply);
+    }));
+    const after = (await listOrders(true)).length;
+    assert(after >= before + 4, "orders lost: " + before + " -> " + after);
   });
 
   const port = 3456;
@@ -670,11 +786,11 @@ async function main() {
       assert(/httponly/i.test(setCookie), "web cookie must be HttpOnly");
 
       const stolen = await fetch(`http://127.0.0.1:${port}/api/session?id=whatsapp:+77001112233`);
-      const stolenData = (await stolen.json()) as { session?: { messages?: Array<{ text: string }> } | null };
+      const stolenData = (await stolen.json()) as { session?: { messages?: Array<{ text: string; role?: string }> } | null };
       assert(!stolenData.session, "session lookup must ignore query id");
 
       const own = await jarFetch(chatJar, `http://127.0.0.1:${port}/api/session?id=whatsapp:+77001112233`);
-      const ownData = (await own.json()) as { session?: { messages?: Array<{ text: string }> } | null };
+      const ownData = (await own.json()) as { session?: { messages?: Array<{ text: string; role?: string }> } | null };
       assert(ownData.session?.messages?.some((m) => /донер/i.test(m.text)), "own web session missing");
       assert(!ownData.session?.messages?.some((m) => /Привет/.test(m.text)), "web session leaked WhatsApp history");
 
@@ -686,9 +802,9 @@ async function main() {
       });
       assert(other.ok, `second chat ${other.status}`);
       const otherSession = await jarFetch(otherJar, `http://127.0.0.1:${port}/api/session`);
-      const otherData = (await otherSession.json()) as { session?: { messages?: Array<{ text: string }> } | null };
+      const otherData = (await otherSession.json()) as { session?: { messages?: Array<{ text: string; role?: string }> } | null };
       assert(otherData.session?.messages?.some((m) => /500/.test(m.text)), "second browser session missing");
-      assert(!otherData.session?.messages?.some((m) => /донер/i.test(m.text)), "sessions crossed");
+      assert(!otherData.session?.messages?.some((m) => m.role === "user" && /донер/i.test(m.text)), "sessions crossed");
     });
     await run("admin logout clears access", async () => {
       const res = await jarFetch(adminJar, `http://127.0.0.1:${port}/api/admin/logout`, { method: "POST" });

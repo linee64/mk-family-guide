@@ -3,7 +3,7 @@ import type { Session, Slots, TurnResult } from "../types";
 import { composeDeterministic } from "./compose";
 import { runEngine } from "./engine";
 import { llmCompose, llmParse } from "./llm";
-import { detectLanguage, fold } from "./normalize";
+import { detectLanguage, fold, replyLooksKazakh } from "./normalize";
 import { mergeSlots, parseRules } from "./parse";
 import { validateReply } from "./validate";
 
@@ -71,7 +71,10 @@ export async function handleTurn(opts: {
   if (llmSlots) {
     parsed.slots = { ...llmSlots, ...parsed.slots };
   }
-  session.language = parsed.language || detectLanguage(opts.message);
+  // Short neutral follow-ups ("да", "20:00", "Kaspi") keep the conversation language.
+  const detected = parsed.language || detectLanguage(opts.message);
+  const hasSignal = /[а-яёәғқңөұүһі]/i.test(opts.message);
+  session.language = hasSignal || !session.messages.length ? detected : session.language || detected;
   if (parsed.slots.guestName) session.profileName = parsed.slots.guestName;
   if (parsed.slots.reset) {
     session = createSession(opts.sessionId, channel, opts.profileName);
@@ -96,6 +99,12 @@ export async function handleTurn(opts: {
   }
   const finalCheck = validateReply(reply, payload);
   if (!finalCheck.ok) reply = composeDeterministic(payload, session.language);
+  // Enforce the guest's language: a Russian reply must not carry Kazakh labels and vice versa.
+  if (session.language === "ru" && replyLooksKazakh(reply)) {
+    reply = composeDeterministic(payload, "ru");
+  } else if (session.language === "kz" && !replyLooksKazakh(reply)) {
+    reply = composeDeterministic(payload, "kz");
+  }
   reply = stripInternalIds(toWhatsAppText(reply));
 
   const at = new Date().toISOString();
