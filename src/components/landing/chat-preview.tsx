@@ -27,7 +27,7 @@ const SCENARIOS: Array<{ id: ScenarioId; ru: string; kz: string }> = [
 const COPY = {
   ru: {
     demo: "Интерактивное демо",
-    status: "онлайн · отвечает по меню",
+    status: "AI-гид MK Family · онлайн",
     restart: "Начать заново",
     add: "+ В корзину",
     cart: "Заказ",
@@ -46,7 +46,7 @@ const COPY = {
   },
   kz: {
     demo: "Интерактивті демо",
-    status: "онлайн · мәзір бойынша жауап",
+    status: "MK Family AI-гиді · онлайн",
     restart: "Қайта бастау",
     add: "+ Себетке",
     cart: "Тапсырыс",
@@ -335,9 +335,9 @@ export function ChatPreview({ demo }: { demo: LandingDemo }) {
 
       <div className="wa-phone">
         <header className="wa-head">
-          <div className="wa-avatar" aria-hidden="true">MK</div>
+          <div className="wa-avatar" aria-hidden="true">А</div>
           <div className="wa-head-copy">
-            <strong>MK Family AI-гид</strong>
+            <strong>Арман</strong>
             <p>
               <span className="wa-dot" />
               {copy.status}
