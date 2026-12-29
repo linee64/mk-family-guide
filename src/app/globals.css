@@ -2378,3 +2378,30 @@ select.ui-input { cursor: pointer; }
   .wx-bubble, .wx-dish-bubble, .wx-typing i, .wx-sheet, .wx-sheet-backdrop, .wx-jury-panel { animation: none; }
   .wx-thread { scroll-behavior: auto; }
 }
+
+/* wx iteration: keep mobile cart button from covering messages and chips */
+@media (max-width: 859px) {
+  .wx-thread { padding-bottom: 16px; }
+  .wx-quick { padding-right: 124px; }
+  .wx-cart-fab { bottom: 70px; right: 12px; min-height: 36px; padding: 0 12px 0 10px; }
+  .wx-compose { position: relative; }
+}
+@media (max-width: 520px) {
+  .wx-dish { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+  .wx-dish-action { grid-column: auto; justify-self: end; }
+  .wx-add { padding: 0 10px; font-size: 0.76rem; }
+}
+
+/* wx iteration 2: cart pill lives in the contact bar on narrow screens */
+.wx-cart-fab { position: static; display: none; box-shadow: none; min-height: 36px; }
+@media (max-width: 859px) {
+  .wx-cart-fab { display: inline-flex; bottom: auto; right: auto; }
+  .wx-quick { padding-right: 2px; }
+  .wx-contact { gap: 8px; }
+}
+@media (max-width: 520px) {
+  .wx-contact-text p { white-space: nowrap; font-size: 0.72rem; }
+  .wx-contact-text strong { font-size: 0.95rem; }
+  .wx-cart-fab { gap: 5px; padding: 0 9px 0 8px; font-size: 0.78rem; }
+  .wx-avatar { width: 38px; height: 38px; }
+}

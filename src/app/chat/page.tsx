@@ -172,6 +172,10 @@ export default function ChatPage() {
   useEffect(() => {
     const el = threadRef.current;
     if (!el) return;
+    if (messages.length === 0) {
+      el.scrollTop = 0;
+      return;
+    }
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [messages.length, busy, dishes.length, ready]);
 
@@ -425,6 +429,11 @@ export default function ChatPage() {
               <strong>{BOT_NAME}</strong>
               <p>{busy ? <span className="wx-typing-label">{BOT_NAME} печатает…</span> : <><i className="wx-online-dot" aria-hidden="true" />AI-гид MK Family · онлайн</>}</p>
             </div>
+          <button type="button" className="wx-cart-fab" onClick={() => setCartOpen(true)} aria-label={`Корзина: ${cartCount}, ${formatKzt(total)}`}>
+            <ShoppingBag size={18} aria-hidden="true" />
+            <span className="wx-cart-fab-count">{cartCount}</span>
+            <b>{formatKzt(total)}</b>
+          </button>
             <button
               type="button"
               className="wx-jury-btn"
@@ -571,11 +580,6 @@ export default function ChatPage() {
         </aside>
       </div>
 
-      <button type="button" className="wx-cart-fab" onClick={() => setCartOpen(true)} aria-label={`Корзина: ${cartCount}, ${formatKzt(total)}`}>
-        <ShoppingBag size={18} aria-hidden="true" />
-        <span className="wx-cart-fab-count">{cartCount}</span>
-        <b>{formatKzt(total)}</b>
-      </button>
 
       {cartOpen ? (
         <div className="wx-sheet-root">
