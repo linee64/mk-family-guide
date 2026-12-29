@@ -1087,6 +1087,7 @@ a { color: inherit; }
   .chat-app .onboard-scenario { padding: 10px; }
   .chat-app .onboard-scenario h3 { margin-bottom: 8px; }
   .chat-app .onboard-examples-heading h3 { font-size: 1.035rem; }
+}
 
 /* ==========================================================================
    MK Family — warm premium palette, clickable states, display typography
@@ -1792,3 +1793,11 @@ select.ui-input { cursor: pointer; }
 .chat-app .chip.ui-tab.is-active { background: var(--cocoa); border-color: var(--cocoa); color: #fff8ee; }
 .chat-app .chip.ui-tab.is-active:hover:not(:disabled) { background: var(--green); border-color: var(--green); }
 .chat-app .onboard-number { font-family: var(--font-display), var(--font-display-alt), "Segoe UI", sans-serif; }
+
+/* Mobile: keep admin tables readable, scroll horizontally instead of squeezing columns */
+@media (max-width: 640px) {
+  .admin-table-card .ui-table { min-width: 520px; }
+  .admin-table-card .ui-table th, .admin-table-card .ui-table td { white-space: nowrap; }
+  .admin-table-card .ui-table td:first-child { white-space: normal; min-width: 120px; }
+  .admin-table-card .ui-table-wrap { -webkit-overflow-scrolling: touch; }
+}
