@@ -452,6 +452,28 @@ async function main() {
       const p = await startProposal("proposal-two");
       checkProposalCart(await handleTurn({ sessionId: p.id, message, nowOverride: proposalNow }), p.ids.slice(0, 2));
     }
+    // Production passes LLM-extracted slots, which may contain nulls or repeated recommendations context.
+    {
+      const { runEngine } = await import("../src/lib/bot/engine");
+      const { createSession } = await import("../src/lib/bot/handle");
+      const { parseRules } = await import("../src/lib/bot/parse");
+      const p = await startProposal("proposal-llm");
+      const s = createSession("llm-proposal", "web");
+      s.nowOverride = proposalNow;
+      s.pendingProposalIds = [...p.ids];
+      s.slots.headcount = 4;
+      s.slots.budgetKzt = 15000;
+      const message = "Добавьте два блюда в корзину.";
+      const llmTurn = {
+        headcount: null,
+        budgetKzt: 15000,
+        address: null,
+        ...parseRules(message).slots,
+      } as unknown as Parameters<typeof runEngine>[2];
+      const result = await runEngine(s, message.toLowerCase(), llmTurn);
+      assert(result.payload.action === "cart_added", JSON.stringify(result.payload.facts));
+      assert(JSON.stringify(s.cart.map((l) => l.itemId)) === JSON.stringify(p.ids.slice(0, 2)), "LLM slots prevented adding proposal");
+    }
     const p = await startProposal("proposal-checkout");
     const added = await handleTurn({ sessionId: p.id, message: "Добавьте два блюда в корзину.", nowOverride: proposalNow });
     checkProposalCart(added, p.ids.slice(0, 2));

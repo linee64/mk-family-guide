@@ -33,6 +33,7 @@ import type {
 } from "../types";
 import { applyRules } from "./rules";
 import { fold } from "./normalize";
+import { parseRules } from "./parse";
 
 function payloadBase(session: Session, action: string): EnginePayload {
   return {
@@ -593,6 +594,8 @@ function acceptProposedSet(
   const proposed = (session.pendingProposalIds ?? [])
     .map((id) => getItem(id))
     .filter((item): item is MenuItem => Boolean(item));
+  // Use the guest's actual message: the live LLM parser may also return null or repeated slots.
+  turn = parseRules(folded).slots;
   if (!proposed.length || turn?.reset) return null;
 
   let text = fold(folded);
