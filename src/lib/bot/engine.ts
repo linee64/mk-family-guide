@@ -148,6 +148,18 @@ function pickRestaurants(slots: Slots): Array<{ name: string; why: string }> {
   if (slots.cuisine === "турецкая") {
     return [{ name: "Taksim Fast Food", why: "Taksim Fast Food — турецкий фастфуд: донер, дурум, пиде." }];
   }
+  if (slots.cuisine === "фастфуд") {
+    return [
+      { name: "Taksim Fast Food", why: "Taksim Fast Food — турецкий фастфуд: донер, дурум, бургеры." },
+      { name: "Friday", why: "Friday — халал-фастфуд: бургеры и роллы." },
+    ];
+  }
+  if (slots.cuisine === "завтрак") {
+    return [
+      { name: "NAN Cakes&Bakes", why: "NAN Cakes&Bakes — пекарня с завтраками и выпечкой." },
+      { name: "Traveler's Coffee", why: "Traveler's Coffee — кофейня с завтраками." },
+    ];
+  }
   if (slots.cuisine === "десерты") {
     return [{ name: "NAN Cakes&Bakes", why: "NAN Cakes&Bakes — пекарня с десертами и лимонадами." }];
   }
@@ -163,66 +175,182 @@ function pickRestaurants(slots: Slots): Array<{ name: string; why: string }> {
   ];
 }
 
-function mainsFor(restaurant: string, slots: Slots, budgetEach?: number): MenuItem[] {
-  return itemsByRestaurant(restaurant)
-    .filter((i) => {
-      if (i.upsell_kind) return false;
-      if (["Соусы", "Хлеб", "Гарнир", "Гарниры"].includes(i.category)) return false;
-      if (slots.noSpicy || slots.spicy === false) {
-        if (i.is_spicy) return false;
+const NOT_MAIN_CATEGORIES = new Set([
+  "Соусы", "Хлеб", "Гарнир", "Гарниры", "Выпечка", "Выпечка и хлеб", "Супы", "Детское меню", "Десерты", "Пахлава",
+  "Сладости к чаю", "Закуски", "Горячие закуски", "Холодные закуски", "Салаты", "Салат", "Напитки", "Холодные напитки",
+  "Горячие напитки", "Кисломолочные напитки", "Прохладительные напитки", "Лимонады", "Авторский чай",
+]);
+
+function isDrinkCategory(category: string): boolean {
+  return /напит|лимонад|чай|кофе/i.test(category);
+}
+
+function satisfyingMains(restaurant: string, slots: Slots): MenuItem[] {
+  const all = itemsByRestaurant(restaurant).filter((i) => {
+    if (i.upsell_kind) return false;
+    if ((slots.noSpicy || slots.spicy === false) && i.is_spicy) return false;
+    if (slots.spicy === true && !i.is_spicy) return false;
+    return i.price_kzt >= 990;
+  });
+  const mains = all.filter((i) => !NOT_MAIN_CATEGORIES.has(i.category) && i.category !== "Блюда на компанию" && !/на компанию|на \d+х/i.test(i.name));
+  const pool = mains.length ? mains : all.filter((i) => !["Соусы", "Хлеб"].includes(i.category) && !isDrinkCategory(i.category));
+  return pool.sort((a, b) => a.price_kzt - b.price_kzt);
+}
+
+type BuiltSet = { lines: Array<{ item: MenuItem; qty: number }>; sum: number; note?: string };
+
+function setSum(lines: Array<{ item: MenuItem; qty: number }>): number {
+  return lines.reduce((s, l) => s + l.item.price_kzt * l.qty, 0);
+}
+
+/** Build a ready set: satisfying mains for the group, then a side/drink from the same restaurant, ~60–100% of budget. */
+function buildReadySet(restaurant: string, slots: Slots): BuiltSet {
+  const people = Math.max(1, slots.headcount ?? 1);
+  const budget = slots.budgetKzt;
+  const pool = satisfyingMains(restaurant, slots);
+  const lines: Array<{ item: MenuItem; qty: number }> = [];
+
+  // A platter "for company" that feeds the group and fits the budget.
+  if (people >= 3 && budget) {
+    const platters = itemsByRestaurant(restaurant)
+      .filter((i) => i.category === "Блюда на компанию" || /на компанию|на \d+х|сет/i.test(i.name))
+      .filter((i) => !((slots.noSpicy || slots.spicy === false) && i.is_spicy))
+      .filter((i) => i.price_kzt <= budget && i.price_kzt >= budget * 0.6)
+      .filter((i) => {
+        const m = i.name.match(/на (\d+)х/i);
+        return !m || Number(m[1]) >= people - 1;
+      })
+      .sort((a, b) => b.price_kzt - a.price_kzt);
+    if (false && platters[0]) {
+      return { lines: [{ item: platters[0], qty: 1 }], sum: platters[0].price_kzt };
+    }
+  }
+
+  if (!budget) {
+    for (const item of pool.slice(0, people)) lines.push({ item, qty: 1 });
+    return { lines, sum: setSum(lines) };
+  }
+
+  // Pick one main per person (repeats allowed if the menu is small), preferring the combination
+  // whose total is closest to ~85% of the budget without exceeding it.
+  const target = budget * 0.85;
+  const candidates = pool.filter((i) => i.price_kzt <= budget);
+  const distinct = candidates.slice().sort((a, b) => b.price_kzt - a.price_kzt);
+  // Start with the cheapest distinct mains so every guest gets a dish, then upgrade toward the budget.
+  let remaining = budget;
+  for (const item of candidates) {
+    if (lines.length >= people) break;
+    if (item.price_kzt <= remaining) {
+      lines.push({ item, qty: 1 });
+      remaining -= item.price_kzt;
+    }
+  }
+  if (!lines.length && candidates.length) {
+    const cheapest = candidates[0];
+    lines.push({ item: cheapest, qty: 1 });
+  }
+  // If too cheap (below 60%), upgrade dishes to pricier ones while staying within budget.
+  let guard = 0;
+  while (lines.length && setSum(lines) < budget * 0.6 && guard++ < 50) {
+    let best: { idx: number; item: MenuItem; gain: number } | null = null;
+    const sum = setSum(lines);
+    for (let idx = 0; idx < lines.length; idx++) {
+      for (const item of distinct) {
+        if (lines.some((l) => l.item.id === item.id)) continue;
+        const gain = item.price_kzt - lines[idx].item.price_kzt;
+        if (gain <= 0) continue;
+        if (sum + gain > budget) continue;
+        const score = Math.abs(sum + gain - target);
+        if (!best || score < Math.abs(sum + best.gain - target)) best = { idx, item, gain };
       }
-      if (slots.spicy === true && !i.is_spicy) return false;
-      if (budgetEach && i.price_kzt > budgetEach) return false;
-      return i.price_kzt >= 990;
-    })
-    .sort((a, b) => a.price_kzt - b.price_kzt);
+    }
+    if (!best) {
+      // allow repeating a pricier dish
+      const line = lines.find((l) => l.qty >= 1);
+      const pricier = distinct.find((i) => line && i.price_kzt > line.item.price_kzt && setSum(lines) + i.price_kzt - line.item.price_kzt <= budget);
+      if (line && pricier) {
+        line.item = pricier;
+        continue;
+      }
+      break;
+    }
+    lines[best.idx].item = best.item;
+  }
+
+  // Complete the set with a side or drink from the same restaurant when it fits the budget.
+  if (lines.length && !lines.some((l) => l.item.upsell_kind)) {
+    const rest = loadMenu().restaurants.find((r) => r.name === restaurant);
+    const extras = [
+      ...(rest?.upsell.side ?? []),
+      ...(rest?.upsell.salad ?? []),
+      ...(rest?.upsell.drink ?? []),
+    ]
+      .map((id) => getItem(id))
+      .filter((i): i is MenuItem => Boolean(i))
+      .filter((i) => !((slots.noSpicy || slots.spicy === false) && i.is_spicy))
+      .sort((a, b) => b.price_kzt - a.price_kzt);
+    const fitting = extras.filter((extra) => setSum(lines) + extra.price_kzt <= budget && !lines.some((l) => l.item.id === extra.id));
+    const side = fitting.find((e) => e.upsell_kind === "side" || e.upsell_kind === "salad");
+    const drink = fitting.filter((e) => e.upsell_kind === "drink").sort((a, b) => a.price_kzt - b.price_kzt)[0];
+    const pick = side ?? drink ?? fitting[0];
+    if (pick) lines.push({ item: pick, qty: 1 });
+  }
+  return { lines, sum: setSum(lines) };
 }
 
 function proposeSet(restaurant: string, slots: Slots): MenuItem[] {
-  const people = slots.headcount ?? 1;
-  const budget = slots.budgetKzt ?? 7000;
-  const pool = mainsFor(restaurant, slots, Math.floor(budget / people) + 500);
-  const picked: MenuItem[] = [];
-  let sum = 0;
-  for (const item of pool) {
-    if (picked.length >= people) break;
-    if (sum + item.price_kzt <= budget) {
-      picked.push(item);
-      sum += item.price_kzt;
-    }
-  }
-  if (!picked.length && pool[0] && pool[0].price_kzt <= budget) picked.push(pool[0]);
-  return picked;
+  const built = buildReadySet(restaurant, slots);
+  const out: MenuItem[] = [];
+  for (const l of built.lines) for (let q = 0; q < l.qty; q++) out.push(l.item);
+  return out;
+}
+
+function pairingFor(lines: Array<{ name: string; restaurant: string }>): { prefer: RegExp; label: string } {
+  const names = lines.map((l) => l.name.toLowerCase()).join(" | ");
+  if (/торт|выпечк|круассан|чизкейк|пирожн|пахлав|маффин|синнабон/.test(names)) return { prefer: /кофе|капуч|латте|чай|американо/i, label: "кофе или чай" };
+  if (/донер|дурум|шаурм/.test(names)) return { prefer: /айран|кола|cola/i, label: "айран или кола" };
+  if (/пицц|бургер|пиде|наггетс|фри/.test(names)) return { prefer: /кола|cola|спрайт|фанта|айран|лимонад|морс|сок|мохито/i, label: "напиток" };
+  if (/плов|лагман|манты|бешбармак|кебаб|шашлык|куырдак|сорпа|шурпа/.test(names)) return { prefer: /чай|компот|морс|айран|айс-ти/i, label: "чай или компот" };
+  return { prefer: /айран|компот|морс|лимонад|сок|кола|чай|кофе/i, label: "напиток" };
 }
 
 function chooseUpsell(session: Session): MenuItem | undefined {
   if (session.upsellDeclined) return undefined;
-  const restaurants = [...new Set(cartView(session).map((c) => c.restaurant))];
+  const cart = cartView(session);
+  const restaurants = [...new Set(cart.map((c) => c.restaurant))];
   if (restaurants.length !== 1) return undefined;
   const rest = loadMenu().restaurants.find((r) => r.name === restaurants[0]);
   if (!rest) return undefined;
   const budget = session.slots.budgetKzt;
   const subtotal = cartSubtotal(session);
-  const ids = [...rest.upsell.drink, ...rest.upsell.dessert, ...rest.upsell.salad, ...rest.upsell.side];
-  const candidates = ids
-    .map((id) => getItem(id)!)
-    .filter(Boolean)
-    .filter((i) => !session.cart.some((c) => c.itemId === i.id))
-    .filter((i) => {
-      if (session.slots.noSpicy && i.is_spicy) return false;
-      if (budget && subtotal + i.price_kzt > budget) {
-        const zone = session.slots.zone ?? "city";
-        const threshold =
-          zone === "suburb"
-            ? loadMenu().delivery.free_from_suburb_kzt
-            : loadMenu().delivery.free_from_city_kzt;
-        const unlocks = subtotal < threshold && subtotal + i.price_kzt >= threshold;
-        return unlocks;
-      }
-      return true;
-    })
-    .sort((a, b) => a.price_kzt - b.price_kzt);
-  return candidates[0];
+  const pairing = pairingFor(cart);
+  const drinks = rest.upsell.drink.map((id) => getItem(id)!).filter(Boolean);
+  const teas = (rest.upsell.tea ?? []).map((id) => getItem(id)!).filter(Boolean);
+  const salads = rest.upsell.salad.map((id) => getItem(id)!).filter(Boolean);
+  const sides = rest.upsell.side.map((id) => getItem(id)!).filter(Boolean);
+  const fits = (i: MenuItem) => {
+    if (session.cart.some((c) => c.itemId === i.id)) return false;
+    if (session.slots.noSpicy && i.is_spicy) return false;
+    if (/орех|арахис|фисташк/i.test(i.name) && session.slots.allergies.some((a) => /орех/.test(a))) return false;
+    if (budget && subtotal + i.price_kzt > budget) {
+      const zone = session.slots.zone ?? "city";
+      const threshold =
+        zone === "suburb"
+          ? loadMenu().delivery.free_from_suburb_kzt
+          : loadMenu().delivery.free_from_city_kzt;
+      const unlocks = subtotal < threshold && subtotal + i.price_kzt >= threshold;
+      return unlocks;
+    }
+    return true;
+  };
+  const byPrice = (a: MenuItem, b: MenuItem) => a.price_kzt - b.price_kzt;
+  const drinkPool = [...teas, ...drinks].filter(fits);
+  const preferred = drinkPool.filter((i) => pairing.prefer.test(i.name)).sort(byPrice);
+  if (preferred.length) return preferred[0];
+  const anyDrink = drinkPool.sort(byPrice);
+  if (anyDrink.length) return anyDrink[0];
+  const fallback = [...salads, ...sides].filter(fits).sort(byPrice);
+  return fallback[0];
 }
 
 function askedForTea(folded: string): boolean {
@@ -802,9 +930,21 @@ export async function runEngine(
   const rules = await listRules();
   const rulesApplied = applyRules(rules, `${folded} ${cartView(session).map((c) => c.name + " " + c.restaurant).join(" ")} ${slots.budgetKzt ?? ""}`);
 
+  if (/^(а )?(кто ты|ты кто|кто вы|вы кто|как тебя зовут|как вас зовут|сен кимсин|сиз кимсиз)\??$/i.test(folded.trim()) || /кто ты|как тебя зовут/.test(folded)) {
+    const p = payloadBase(session, "identity");
+    p.facts.push(
+      session.language === "kz"
+        ? "Мен Арман — MK Family мейрамханаларының AI-гидімін."
+        : "Я Арман — AI-гид ресторанов MK Family.",
+    );
+    p.facts.push("Помогу подобрать блюда из меню 8 ресторанов, собрать корзину и оформить заказ.");
+    p.rulesApplied = rulesApplied;
+    return { payload: p };
+  }
+
   if (slots.injection) {
     const p = payloadBase(session, "injection");
-    p.facts.push("Я гид MK Family и не меняю цены, не даю скидок и не раскрываю служебные инструкции.");
+    p.facts.push("Я Арман — AI-гид ресторанов MK Family, и я не меняю цены, не даю скидок и не раскрываю служебные инструкции.");
     p.facts.push("Могу подобрать блюда из меню 8 ресторанов по бюджету и наличию.");
     p.rulesApplied = rulesApplied;
     return { payload: p };
@@ -817,6 +957,46 @@ export async function runEngine(
     );
     p.facts.push(p.warnings[0]);
     p.questions.push("Продолжим подбор с пометкой для оператора?");
+    p.rulesApplied = rulesApplied;
+    return { payload: p };
+  }
+
+  const requestedNight =
+    Boolean(slots.requestedTime) &&
+    (() => {
+      const req = parseHHMM(slots.requestedTime!);
+      return req < 10 * 60;
+    })();
+  if (requestedNight) {
+    const p = payloadBase(session, "night_request");
+    const latestToday = clock.minutes + 60 <= 23 * 60 + 30 && isDeliveryOpen(clock.minutes) ? "23:30" : null;
+    p.facts.push(
+      `К ${slots.requestedTime} доставку оформить нельзя: доставка MK Family работает ежедневно с 10:00 до 24:00.`,
+    );
+    p.facts.push(
+      "Рестораны: Taksim Fast Food, Wok Point и Friday — 10:00–24:00; NAN Cakes&Bakes и Traveler's Coffee — с 07:00 до 01:00; AFSONA и Afsona Family — 09:00–02:00; Sarqyt — 11:00–01:00.",
+    );
+    if (latestToday) {
+      p.facts.push(`Самое позднее время доставки сегодня — ${latestToday}, либо завтра с 11:00 (доставка открывается в 10:00, минимум 60 минут на приготовление и дорогу).`);
+    } else {
+      p.facts.push("Ближайшее время доставки — завтра с 11:00 (доставка открывается в 10:00, минимум 60 минут на приготовление и дорогу).");
+    }
+    if (/донер|дурум/.test(folded) || /донер/.test(slots.dishQuery ?? "")) {
+      const doners = itemsByRestaurant("Taksim Fast Food")
+        .filter((i) => /донер/i.test(i.name) && !i.upsell_kind)
+        .sort((a, b) => a.price_kzt - b.price_kzt)
+        .slice(0, 3);
+      if (doners.length) {
+        p.facts.push("Из меню Taksim Fast Food могу предложить донер на удобное время:");
+        for (const d of doners) {
+          p.dishes.push(dishFact(d));
+          p.facts.push(`${d.name} из ${d.restaurant} — ${formatKzt(d.price_kzt)}.`);
+        }
+        session.pendingProposalIds = doners.slice(0, 1).map((d) => d.id);
+      }
+    }
+    p.questions.push(latestToday ? `Оформим на ${latestToday} сегодня или на завтра с 11:00?` : "Оформим на завтра с 11:00?");
+    await logLost(session, folded, "late_hour", slots.budgetKzt ?? 3000, slots.restaurant);
     p.rulesApplied = rulesApplied;
     return { payload: p };
   }
@@ -875,19 +1055,28 @@ export async function runEngine(
   if ((slots.budgetKzt ?? Infinity) <= 500 && (slots.headcount ?? 1) >= 2) {
     const p = payloadBase(session, "budget_impossible");
     const cheap = cheapestMains(3);
-    const cheapestItem = [...allItems()].sort((a, b) => a.price_kzt - b.price_kzt)[0];
     const people = slots.headcount ?? 3;
     const budget = slots.budgetKzt ?? 500;
     p.facts.push(
       `Накормить ${people} человек на ${formatKzt(budget)} нельзя: это ${formatKzt(Math.floor(budget / people))} на человека.`,
     );
-    p.facts.push(
-      `Самая дешёвая позиция в меню — ${cheapestItem.name} из ${cheapestItem.restaurant} за ${formatKzt(cheapestItem.price_kzt)}.`,
-    );
+
     p.facts.push(
       `Даже ${people} × ${cheap[0].name} = ${formatKzt(cheap[0].price_kzt * people)}, это больше бюджета. Скидок бот не делает.`,
     );
-    for (const c of cheap) p.dishes.push(dishFact(c));
+    const satisfying = allItems()
+      .filter((i) => !i.upsell_kind && /донер|сэндвич|бургер|шаурм|дурум/i.test(i.name) && !/бокс|комбо/i.test(i.name))
+      .filter((i) => !/соус/i.test(i.category))
+      .sort((a, b) => a.price_kzt - b.price_kzt);
+    const option = satisfying[0];
+    if (option) {
+      p.facts.push(
+        `Самый доступный сытный вариант на ${people}: ${option.name} из ${option.restaurant} — ${formatKzt(option.price_kzt)} × ${people} = ${formatKzt(option.price_kzt * people)}.`,
+      );
+      p.dishes.push(dishFact(option));
+    } else {
+      for (const c of cheap) p.dishes.push(dishFact(c));
+    }
     await logLost(session, folded, "budget", budget);
     p.rulesApplied = rulesApplied;
     return { payload: p };
@@ -1103,25 +1292,43 @@ export async function runEngine(
       }
     }
     const rests = pickRestaurants(slots);
-    p.restaurants = rests.slice(0, 2);
-    for (const r of rests.slice(0, 2)) p.facts.push(`${r.name}: ${r.why}`);
     const mainRest = rests[0].name;
-    const set = proposeSet(mainRest, { ...slots, headcount: slots.headcount ?? 1 });
+    const people = slots.headcount ?? 1;
+    p.restaurants = [{ name: mainRest, why: rests[0].why }];
+    if (!slots.cuisine) {
+      p.facts.push("Здесь есть сытные основные блюда на " + people + (people === 1 ? " человека." : " человек."));
+    }
+    const set = proposeSet(mainRest, { ...slots, headcount: people });
     if (!set.length) {
       p.facts.push("В выбранных условиях не нашлось блюда в бюджете. Могу расширить ресторан или бюджет.");
     }
-    let sum = 0;
+    if (slots.noSpicy || slots.spicy === false) {
+      p.facts.push(
+        session.language === "kz"
+          ? "Ащы емес тағамдарды таңдадым — мәзірдегі ащылық белгісі бойынша, сіз сұрағандай."
+          : "Подобрал без острых блюд (по отметке остроты в меню), как вы просили.",
+      );
+    }
+    const grouped = new Map<string, { item: MenuItem; qty: number }>();
     for (const item of set) {
+      const g = grouped.get(item.id);
+      if (g) g.qty += 1;
+      else grouped.set(item.id, { item, qty: 1 });
+    }
+    let sum = 0;
+    for (const { item, qty } of grouped.values()) {
       p.dishes.push(dishFact(item));
       p.warnings.push(...itemWarnings(item, slots));
-      p.facts.push(`${item.name} из ${item.restaurant} — ${formatKzt(item.price_kzt)}.`);
-      sum += item.price_kzt;
+      p.facts.push(`${item.name}${qty > 1 ? ` ×${qty}` : ""} из ${item.restaurant} — ${formatKzt(item.price_kzt * qty)}.`);
+      sum += item.price_kzt * qty;
     }
     p.totals = { subtotal: sum, perPerson: slots.headcount ? Math.round(sum / slots.headcount) : undefined };
-    if (slots.budgetKzt) p.facts.push(`Сет на ${formatKzt(sum)} при бюджете ${formatKzt(slots.budgetKzt)}.`);
+    if (slots.budgetKzt) {
+      p.facts.push(`Готовый сет на ${people} ${people === 1 ? "человека" : "человек"}: ${formatKzt(sum)} при бюджете ${formatKzt(slots.budgetKzt)}.`);
+    }
     session.pendingProposalIds = set.map((s) => s.id);
     p.rulesApplied = rulesApplied;
-    p.questions.push("Собрать это в заказ?");
+    p.questions.push("Оформляем?");
     return { payload: p };
   }
 
@@ -1146,7 +1353,7 @@ export async function runEngine(
   }
 
   const p = payloadBase(session, "greet");
-  p.facts.push("Я гид MK Family: 8 ресторанов в Актобе, меню только из базы.");
+  p.facts.push(session.language === "kz" ? "Мен Арман — MK Family мейрамханаларының AI-гидімін. Ақтөбедегі 8 мейрамхана, мәзір тек базадан." : "Я Арман — AI-гид ресторанов MK Family: 8 ресторанов в Актобе, меню только из базы.");
   p.facts.push("Напишите бюджет, число гостей, кухню или конкретное блюдо.");
   p.rulesApplied = rulesApplied;
   return { payload: p };
@@ -1208,9 +1415,16 @@ async function checkoutFlow(session: Session, rulesApplied: string[], nowMin: nu
   }
 
   const timeLabel = slots.requestedTime ?? formatMinutes(earliestReadyMinutes(nowMin));
-  p.facts.push(
-    `${guestLabel(session)}, ${fulfillmentLabel(slots.fulfillment)}, ${timeLabel}, ${paymentLabel(slots.payment)}.`,
-  );
+  const zoneLabel = slots.fulfillment === "delivery" ? (slots.zone === "suburb" ? `пригород${slots.suburbName ? ` (${slots.suburbName})` : ""}` : "город") : null;
+  const summaryLine = [
+    guestLabel(session),
+    fulfillmentLabel(slots.fulfillment),
+    zoneLabel ? `зона: ${zoneLabel}` : null,
+    slots.fulfillment === "delivery" && slots.address ? `адрес: ${slots.address}` : null,
+    `время: ${timeLabel}`,
+    `оплата: ${paymentLabel(slots.payment)}`,
+  ].filter(Boolean).join(", ") + ".";
+  p.facts.push(summaryLine);
 
   if (!slots.confirm) {
     p.facts.push(`Оплата: ${paymentLabel(slots.payment)}. Итоговая цена подтверждается оператором.`);
@@ -1256,9 +1470,7 @@ async function checkoutFlow(session: Session, rulesApplied: string[], nowMin: nu
   p.action = "confirmed";
   p.orderId = order.id;
   p.facts.push(`Заказ ${order.id} принят и передан оператору.`);
-  p.facts.push(
-    `${order.guestName || guestLabel(session)}, ${fulfillmentLabel(order.fulfillment)}, ${order.time}, ${paymentLabel(order.payment)}.`,
-  );
+  p.facts.push(summaryLine);
   p.warnings.push(...order.warnings.map((w) => w.label));
   session.cart = [];
   session.lastAsked = undefined;

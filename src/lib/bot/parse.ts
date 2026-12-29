@@ -38,7 +38,7 @@ export function mergeSlots(session: Session, parsed: ParsedTurn): Slots {
   if (s.fulfillment) next.fulfillment = s.fulfillment;
   if (s.zone) next.zone = s.zone;
   if (s.suburbName) next.suburbName = s.suburbName;
-  if (s.address) next.address = s.address;
+  if (s.address) next.address = cleanAddress(String(s.address));
   if (s.requestedTime) next.requestedTime = s.requestedTime;
   if (s.requestedInMinutes) next.requestedInMinutes = s.requestedInMinutes;
   if (s.payment) next.payment = s.payment;
@@ -118,6 +118,25 @@ function parseBudget(t: string): number | undefined {
   return undefined;
 }
 
+/** Pull only the street address out of a checkout sentence. */
+export function extractStreetAddress(message: string): string | undefined {
+  const m = message.match(
+    /((?:ул\.?|улица|улице|пр\.|проспект|проспекте|мкр\.?|микрорайон)\s*[«"]?[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІіA-Za-z0-9\- ]+?["»]?\s*,?\s*\d+[А-Яа-яA-Za-z]?(?:\s*\/\s*\d+)?(?:\s*,?\s*(?:кв\.?|квартира)\s*\d+)?)/i,
+  );
+  if (!m) return undefined;
+  return m[1].replace(/\s+/g, " ").replace(/\s+,/g, ",").trim();
+}
+
+export function cleanAddress(value: string): string {
+  const street = extractStreetAddress(value);
+  if (street) return street;
+  const kept = value
+    .split(",")
+    .map((p) => p.trim())
+    .filter((p) => p && !/^(доставка|самовывоз|по городу|kaspi|каспи|карта|наличные|к \d|на \d)/i.test(p));
+  return kept.join(", ") || value.trim();
+}
+
 export function parseRules(message: string): ParsedTurn {
   const folded = fold(message);
   const language = detectLanguage(message);
@@ -125,7 +144,7 @@ export function parseRules(message: string): ParsedTurn {
     injection: isInjection(message),
     greet: /^(привет|салем|салам|здравствуй|добрый|hi|hello)\b/.test(folded) || folded.includes("салем"),
     reset: /сброс|заново|новый заказ|басынан/.test(folded),
-    declineUpsell: /нет[, ]*спасибо|не надо|не нужно|без этого|жок рахмет|керек емес/.test(folded),
+    declineUpsell: /нет[, ]*спасибо|не надо|не нужно|без этого|жок рахмет|керек емес|^(нет|жок)[.!]?$/.test(folded),
     acceptUpsell:
       /добавь все|добавь всё|добавить все|добавить всё|с лепешк|и лепешк/.test(folded) ||
       (/да[, ]*(добав|беру)|давай/.test(folded) && /лепешк|пахлав|десерт|напит|салат|айран|лимонад/.test(folded)),
@@ -146,7 +165,9 @@ export function parseRules(message: string): ParsedTurn {
   if (slots.noSpicy) slots.spicy = false;
   else if (/остр|ащы(?! емес)|spicy/.test(folded) && !/без остро|ащы емес/.test(folded)) slots.spicy = true;
 
-  if (/азиат|wok|суши|ролл|том ям|корей/.test(folded)) slots.cuisine = "азиатская";
+  if (/фастфуд|фаст фуд|бургер/.test(folded) && !/донер/.test(folded)) slots.cuisine = "фастфуд";
+  else if (/завтрак/.test(folded)) slots.cuisine = "завтрак";
+  else if (/азиат|wok|суши|ролл|том ям|корей/.test(folded)) slots.cuisine = "азиатская";
   else if (/казах|бешбармак|казы|саркыт|sarqyt/.test(folded)) slots.cuisine = "казахская";
   else if (/турец|донер|кебаб|taksim/.test(folded)) slots.cuisine = "турецкая";
   else if (/десерт|торт|выпечк|нан/.test(folded)) slots.cuisine = "десерты";
@@ -169,6 +190,12 @@ export function parseRules(message: string): ParsedTurn {
     slots.zone = "city";
   }
 
+  const night = folded.match(/(?:^|\s)(?:к|в|на)?\s*(\d{1,2})(?:[:.](\d{2}))?\s*(?:час(?:а|ов)?\s*)?ночи/);
+  if (night) {
+    let h = Number(night[1]);
+    if (h === 12) h = 0;
+    if (h >= 0 && h <= 6) slots.requestedTime = String(h).padStart(2, "0") + ":" + (night[2] ?? "00");
+  }
   const time = folded.match(/(?:к|в|на)\s*(\d{1,2})[:.](\d{2})/);
   if (time) slots.requestedTime = `${time[1].padStart(2, "0")}:${time[2]}`;
   const inMin = folded.match(/через\s*(\d{1,3})\s*мин/);
@@ -191,9 +218,12 @@ export function parseRules(message: string): ParsedTurn {
   if (/аллерг/.test(folded) && !allergies.length) allergies.push("аллергия");
   if (allergies.length) slots.allergies = allergies;
 
-  const addr = message.match(/(?:адрес|улиц[аеу]|мкр|проспект|пр\.)[:\s]+(.{5,80})/i);
-  if (addr) slots.address = addr[1].trim();
-  else if (/ул\.|улица|мкр/.test(folded) && folded.length < 80) slots.address = message.trim();
+  const street = extractStreetAddress(message);
+  if (street) slots.address = street;
+  else {
+    const addr = message.match(/(?:адрес)[:\s]+(.{5,80})/i);
+    if (addr) slots.address = cleanAddress(addr[1]);
+  }
 
   const dishHints = [
     "пицц",

@@ -196,22 +196,48 @@ function seedDemo(data: StoreData): StoreData {
   return data;
 }
 
-let memory: StoreData | null = null;
-let writing: Promise<void> = Promise.resolve();
+type Row = { id: string; payload: unknown };
+
+/**
+ * Persistence model.
+ *
+ * Remote (Supabase REST or Postgres): every session, order, lost-demand row and
+ * operator rule is its own row in mk_store:
+ *   session:<id>, order:<id>, lost:<id>, rule:<id>, meta (includeDemoSeed)
+ * plus tombstones deleted:<kind>:<id>.
+ * The legacy single blob row "main" is still read (backward compatibility with
+ * DEMO-1001..1004, LD-DEMO-1..3 and older live data) but is never rewritten, so
+ * concurrent serverless instances can no longer overwrite each other's data.
+ * Every read goes to the database (no per-instance memory cache) and every
+ * write is awaited before the HTTP response is returned.
+ *
+ * Local disk (tests / no remote configured): the whole JSON file, as before.
+ */
+
+function remoteKind(): "pg" | "supabase" | null {
+  if (process.env.STORE_PATH) return null;
+  if (process.env.DATABASE_URL?.trim()) return "pg";
+  if (process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SECRET_KEY?.trim()) return "supabase";
+  return null;
+}
+
+function normalize(parsed: Partial<StoreData> | null | undefined): StoreData {
+  return {
+    sessions: parsed?.sessions ?? {},
+    orders: parsed?.orders ?? [],
+    lostDemand: parsed?.lostDemand ?? [],
+    rules: parsed?.rules ?? [],
+    includeDemoSeed: parsed?.includeDemoSeed ?? true,
+    demoSeeded: parsed?.demoSeeded ?? false,
+  };
+}
 
 function readDisk(): StoreData {
   const path = storePath();
   try {
     if (!existsSync(path)) return seedDemo({ ...EMPTY, sessions: {}, orders: [], lostDemand: [], rules: [] });
     const parsed = JSON.parse(readFileSync(path, "utf8")) as StoreData;
-    return seedDemo({
-      sessions: parsed.sessions ?? {},
-      orders: parsed.orders ?? [],
-      lostDemand: parsed.lostDemand ?? [],
-      rules: parsed.rules ?? [],
-      includeDemoSeed: parsed.includeDemoSeed ?? true,
-      demoSeeded: parsed.demoSeeded ?? false,
-    });
+    return seedDemo(normalize(parsed));
   } catch {
     return seedDemo({ ...EMPTY, sessions: {}, orders: [], lostDemand: [], rules: [] });
   }
@@ -225,165 +251,258 @@ function atomicWrite(data: StoreData) {
   renameSync(tmp, path);
 }
 
-async function pgLoad(): Promise<StoreData | null> {
-  const url = process.env.DATABASE_URL?.trim();
-  if (!url) return null;
+async function pgRows(): Promise<Row[]> {
   const pg = await import("pg");
-  const client = new pg.Client({ connectionString: url });
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL!.trim() });
   await client.connect();
   try {
-    await client.query(
-      "create table if not exists mk_store (id text primary key, payload jsonb not null)",
-    );
-    const res = await client.query("select payload from mk_store where id = $1", ["main"]);
-    if (!res.rows[0]) return null;
-    return seedDemo(res.rows[0].payload as StoreData);
+    await client.query("create table if not exists mk_store (id text primary key, payload jsonb not null)");
+    const res = await client.query("select id, payload from mk_store");
+    return res.rows as Row[];
   } finally {
     await client.end();
   }
 }
 
-async function pgSave(data: StoreData): Promise<boolean> {
-  const url = process.env.DATABASE_URL?.trim();
-  if (!url) return false;
+async function pgUpsert(rows: Row[]): Promise<void> {
+  if (!rows.length) return;
   const pg = await import("pg");
-  const client = new pg.Client({ connectionString: url });
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL!.trim() });
   await client.connect();
   try {
-    await client.query(
-      "create table if not exists mk_store (id text primary key, payload jsonb not null)",
-    );
-    await client.query(
-      "insert into mk_store (id, payload) values ($1, $2::jsonb) on conflict (id) do update set payload = excluded.payload",
-      ["main", JSON.stringify(data)],
-    );
-    return true;
+    await client.query("create table if not exists mk_store (id text primary key, payload jsonb not null)");
+    for (const row of rows) {
+      await client.query(
+        "insert into mk_store (id, payload) values ($1, $2::jsonb) on conflict (id) do update set payload = excluded.payload",
+        [row.id, JSON.stringify(row.payload)],
+      );
+    }
   } finally {
     await client.end();
   }
 }
 
-async function supabaseLoad(): Promise<StoreData | null> {
-  const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_SECRET_KEY?.trim();
-  if (!url || !key) return null;
-  try {
-    const res = await fetch(`${url}/rest/v1/mk_store?id=eq.main&select=payload`, {
-      headers: { apikey: key, Authorization: `Bearer ${key}` },
-    });
-    if (!res.ok) return null;
-    const rows = (await res.json()) as Array<{ payload: StoreData }>;
-    return rows[0]?.payload ? seedDemo(rows[0].payload) : null;
-  } catch {
-    return null;
-  }
-}
-
-async function supabaseSave(data: StoreData): Promise<boolean> {
-  const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_SECRET_KEY?.trim();
-  if (!url || !key) return false;
-  try {
-    const res = await fetch(`${url}/rest/v1/mk_store`, {
-      method: "POST",
+async function supabaseRows(): Promise<Row[]> {
+  const url = process.env.SUPABASE_URL!.trim().replace(/\/$/, "");
+  const key = process.env.SUPABASE_SECRET_KEY!.trim();
+  const out: Row[] = [];
+  const page = 1000;
+  for (let from = 0; ; from += page) {
+    const res = await fetch(`${url}/rest/v1/mk_store?select=id,payload&order=id.asc`, {
       headers: {
         apikey: key,
         Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-        Prefer: "resolution=merge-duplicates",
+        Range: `${from}-${from + page - 1}`,
+        "Cache-Control": "no-cache",
       },
-      body: JSON.stringify({ id: "main", payload: data }),
+      cache: "no-store",
     });
-    return res.ok;
-  } catch {
-    return false;
+    if (!res.ok) throw new Error(`supabase read failed: ${res.status}`);
+    const rows = (await res.json()) as Row[];
+    out.push(...rows);
+    if (rows.length < page) break;
   }
+  return out;
+}
+
+async function supabaseUpsert(rows: Row[]): Promise<void> {
+  if (!rows.length) return;
+  const url = process.env.SUPABASE_URL!.trim().replace(/\/$/, "");
+  const key = process.env.SUPABASE_SECRET_KEY!.trim();
+  const res = await fetch(`${url}/rest/v1/mk_store?on_conflict=id`, {
+    method: "POST",
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+      Prefer: "resolution=merge-duplicates,return=minimal",
+    },
+    body: JSON.stringify(rows),
+  });
+  if (!res.ok) throw new Error(`supabase write failed: ${res.status} ${await res.text().catch(() => "")}`);
+}
+
+async function remoteRows(): Promise<Row[]> {
+  return remoteKind() === "pg" ? pgRows() : supabaseRows();
+}
+
+async function remoteUpsert(rows: Row[]): Promise<void> {
+  if (remoteKind() === "pg") await pgUpsert(rows);
+  else await supabaseUpsert(rows);
+}
+
+type Kind = "session" | "order" | "lost" | "rule";
+
+function assemble(rows: Row[]): { data: StoreData; present: Set<string> } {
+  const present = new Set(rows.map((r) => r.id));
+  const main = rows.find((r) => r.id === "main")?.payload as Partial<StoreData> | undefined;
+  const data = normalize(main ? structuredClone(main) : null);
+  const deleted = new Set(rows.filter((r) => r.id.startsWith("deleted:")).map((r) => r.id.slice("deleted:".length)));
+
+  const sessions = new Map<string, Session>(Object.entries(data.sessions));
+  const orders = new Map<string, Order>(data.orders.map((o) => [o.id, o]));
+  const lost = new Map<string, LostDemand>(data.lostDemand.map((l) => [l.id, l]));
+  const rules = new Map<string, OperatorRule>(data.rules.map((r) => [r.id, r]));
+
+  for (const row of rows) {
+    const idx = row.id.indexOf(":");
+    if (idx < 0 || !row.payload) continue;
+    const kind = row.id.slice(0, idx);
+    const key = row.id.slice(idx + 1);
+    if (kind === "session") sessions.set(key, row.payload as Session);
+    else if (kind === "order") orders.set(key, row.payload as Order);
+    else if (kind === "lost") lost.set(key, row.payload as LostDemand);
+    else if (kind === "rule") rules.set(key, row.payload as OperatorRule);
+    else if (row.id === "meta") {
+      const meta = row.payload as { includeDemoSeed?: boolean };
+      if (typeof meta.includeDemoSeed === "boolean") data.includeDemoSeed = meta.includeDemoSeed;
+    }
+  }
+
+  data.sessions = Object.fromEntries([...sessions].filter(([id]) => !deleted.has(`session:${id}`)));
+  data.orders = [...orders.values()].filter((o) => !deleted.has(`order:${o.id}`));
+  data.lostDemand = [...lost.values()].filter((l) => !deleted.has(`lost:${l.id}`));
+  data.rules = [...rules.values()].filter((r) => !deleted.has(`rule:${r.id}`));
+
+  // Newest first, matching the previous unshift() behaviour.
+  data.orders.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  data.lostDemand.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  data.rules.sort((a, b) => ((b as { createdAt?: string }).createdAt ?? "").localeCompare((a as { createdAt?: string }).createdAt ?? ""));
+  return { data: seedDemo(data), present };
+}
+
+async function loadRemote(): Promise<{ data: StoreData; present: Set<string> }> {
+  const rows = await remoteRows();
+  const assembled = assemble(rows);
+  // Persist demo seed as individual rows once, without touching "main".
+  const missing: Row[] = [];
+  for (const o of assembled.data.orders) {
+    if (o.demo && !assembled.present.has(`order:${o.id}`) && !(assembled.present.has("main") && mainHas(rows, "orders", o.id))) {
+      missing.push({ id: `order:${o.id}`, payload: o });
+    }
+  }
+  for (const l of assembled.data.lostDemand) {
+    if (l.demo && !assembled.present.has(`lost:${l.id}`) && !(assembled.present.has("main") && mainHas(rows, "lostDemand", l.id))) {
+      missing.push({ id: `lost:${l.id}`, payload: l });
+    }
+  }
+  if (missing.length) await remoteUpsert(missing).catch(() => undefined);
+  return assembled;
+}
+
+function mainHas(rows: Row[], key: "orders" | "lostDemand", id: string): boolean {
+  const main = rows.find((r) => r.id === "main")?.payload as Partial<StoreData> | undefined;
+  return Boolean(main?.[key]?.some((x) => x.id === id));
 }
 
 export async function loadStore(): Promise<StoreData> {
-  if (memory) return memory;
-  memory = (await pgLoad()) ?? (await supabaseLoad()) ?? readDisk();
-  if (!memory.demoSeeded) memory = seedDemo(memory);
-  return memory;
+  if (!remoteKind()) return readDisk();
+  try {
+    return (await loadRemote()).data;
+  } catch (error) {
+    console.error("store: remote read failed", error);
+    return readDisk();
+  }
 }
 
-export async function saveStore(data: StoreData): Promise<void> {
-  memory = data;
-  writing = writing.then(async () => {
-    const savedPg = await pgSave(data).catch(() => false);
-    const savedSb = savedPg ? true : await supabaseSave(data);
-    if (!savedPg && !savedSb) {
-      try {
-        atomicWrite(data);
-      } catch {
-        const fallback = "/tmp/mk-family-store.json";
-        writeFileSync(fallback, JSON.stringify(data, null, 2), "utf8");
-      }
+async function writeRows(rows: Row[], localMutate: (data: StoreData) => void): Promise<void> {
+  if (remoteKind()) {
+    try {
+      await remoteUpsert(rows);
+      return;
+    } catch (error) {
+      console.error("store: remote write failed", error);
     }
-  });
-  await writing;
+  }
+  const data = readDisk();
+  localMutate(data);
+  try {
+    atomicWrite(data);
+  } catch {
+    writeFileSync("/tmp/mk-family-store.json", JSON.stringify(data, null, 2), "utf8");
+  }
+}
+
+/** Kept for compatibility: persists a whole snapshot as individual rows. */
+export async function saveStore(data: StoreData): Promise<void> {
+  const rows: Row[] = [
+    ...Object.values(data.sessions).map((s) => ({ id: `session:${s.id}`, payload: s })),
+    ...data.orders.map((o) => ({ id: `order:${o.id}`, payload: o })),
+    ...data.lostDemand.map((l) => ({ id: `lost:${l.id}`, payload: l })),
+    ...data.rules.map((r) => ({ id: `rule:${r.id}`, payload: r })),
+    { id: "meta", payload: { includeDemoSeed: data.includeDemoSeed } },
+  ];
+  if (remoteKind()) {
+    try {
+      await remoteUpsert(rows);
+      return;
+    } catch (error) {
+      console.error("store: remote write failed", error);
+    }
+  }
+  try {
+    atomicWrite(data);
+  } catch {
+    writeFileSync("/tmp/mk-family-store.json", JSON.stringify(data, null, 2), "utf8");
+  }
 }
 
 export async function getSession(id: string): Promise<Session | undefined> {
-  const store = await loadStore();
-  return store.sessions[id];
-}
-
-const MAX_SESSIONS = 300;
-const MAX_MESSAGES = 40;
-const MAX_ORDERS = 500;
-const MAX_LOST = 500;
-
-function trimStore(store: StoreData) {
-  const ids = Object.keys(store.sessions);
-  if (ids.length > MAX_SESSIONS) {
-    const ranked = ids
-      .map((id) => ({ id, at: store.sessions[id]?.updatedAt ?? "" }))
-      .sort((a, b) => a.at.localeCompare(b.at));
-    for (const row of ranked.slice(0, ids.length - MAX_SESSIONS)) {
-      delete store.sessions[row.id];
+  if (remoteKind()) {
+    // Fast path: the session row, falling back to the legacy blob.
+    try {
+      const store = (await loadRemote()).data;
+      return store.sessions[id];
+    } catch (error) {
+      console.error("store: remote read failed", error);
     }
   }
-  if (store.orders.length > MAX_ORDERS) store.orders = store.orders.slice(0, MAX_ORDERS);
-  if (store.lostDemand.length > MAX_LOST) store.lostDemand = store.lostDemand.slice(0, MAX_LOST);
+  return readDisk().sessions[id];
 }
 
+const MAX_MESSAGES = 40;
+
 export async function putSession(session: Session): Promise<void> {
-  const store = await loadStore();
   if (session.messages.length > MAX_MESSAGES) {
     session.messages = session.messages.slice(-MAX_MESSAGES);
   }
-  store.sessions[session.id] = session;
-  trimStore(store);
-  await saveStore(store);
+  await writeRows([{ id: `session:${session.id}`, payload: session }], (data) => {
+    data.sessions[session.id] = session;
+  });
 }
 
 export async function addOrder(order: Order): Promise<void> {
-  const store = await loadStore();
-  store.orders.unshift(order);
-  trimStore(store);
-  await saveStore(store);
+  await writeRows([{ id: `order:${order.id}`, payload: order }], (data) => {
+    data.orders = [order, ...data.orders.filter((o) => o.id !== order.id)];
+  });
 }
 
 export async function addLostDemand(row: LostDemand): Promise<void> {
-  const store = await loadStore();
-  store.lostDemand.unshift(row);
-  trimStore(store);
-  await saveStore(store);
+  await writeRows([{ id: `lost:${row.id}`, payload: row }], (data) => {
+    data.lostDemand = [row, ...data.lostDemand.filter((l) => l.id !== row.id)];
+  });
+}
+
+export async function deleteItems(kind: Kind, ids: string[]): Promise<void> {
+  await writeRows(
+    ids.map((id) => ({ id: `deleted:${kind}:${id}`, payload: { deletedAt: new Date().toISOString() } })),
+    (data) => {
+      if (kind === "order") data.orders = data.orders.filter((o) => !ids.includes(o.id));
+      if (kind === "lost") data.lostDemand = data.lostDemand.filter((o) => !ids.includes(o.id));
+      if (kind === "session") for (const id of ids) delete data.sessions[id];
+      if (kind === "rule") data.rules = data.rules.filter((o) => !ids.includes(o.id));
+    },
+  );
 }
 
 export async function listOrders(includeDemo = true): Promise<Order[]> {
   const store = await loadStore();
-  return includeDemo && store.includeDemoSeed
-    ? store.orders
-    : store.orders.filter((o) => !o.demo);
+  return includeDemo && store.includeDemoSeed ? store.orders : store.orders.filter((o) => !o.demo);
 }
 
 export async function listLostDemand(includeDemo = true): Promise<LostDemand[]> {
   const store = await loadStore();
-  return includeDemo && store.includeDemoSeed
-    ? store.lostDemand
-    : store.lostDemand.filter((o) => !o.demo);
+  return includeDemo && store.includeDemoSeed ? store.lostDemand : store.lostDemand.filter((o) => !o.demo);
 }
 
 export async function listSessions(): Promise<Session[]> {
@@ -396,21 +515,21 @@ export async function listRules(): Promise<OperatorRule[]> {
 }
 
 export async function upsertRule(rule: OperatorRule): Promise<void> {
-  const store = await loadStore();
-  const idx = store.rules.findIndex((r) => r.id === rule.id);
-  if (idx >= 0) store.rules[idx] = rule;
-  else store.rules.unshift(rule);
-  await saveStore(store);
+  await writeRows([{ id: `rule:${rule.id}`, payload: rule }], (data) => {
+    const idx = data.rules.findIndex((r) => r.id === rule.id);
+    if (idx >= 0) data.rules[idx] = rule;
+    else data.rules.unshift(rule);
+  });
 }
 
 export async function setIncludeDemo(include: boolean): Promise<void> {
-  const store = await loadStore();
-  store.includeDemoSeed = include;
-  await saveStore(store);
+  await writeRows([{ id: "meta", payload: { includeDemoSeed: include } }], (data) => {
+    data.includeDemoSeed = include;
+  });
 }
 
 export function resetMemoryStore() {
-  memory = null;
+  // No in-memory cache any more; kept for tests.
 }
 
 export function newId(prefix: string): string {
