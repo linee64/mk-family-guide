@@ -415,6 +415,121 @@ async function main() {
     assert(xml.includes("&lt;меню&gt;"), xml);
   });
 
+  // Recommended sets must be added from the stored proposal and actual menu data.
+  const proposalNow = "2026-12-27T18:00:00+05:00";
+  const proposalRequest = "Сәлем! Нас четверо, бюджет 15 000 ₸. Что посоветуете?";
+  const { getItem: getProposalItem, formatKzt: proposalPrice } = await import("../src/lib/menu");
+  const startProposal = async (label: string, request = proposalRequest) => {
+    const id = sid(label);
+    const first = await handleTurn({ sessionId: id, message: request, nowOverride: proposalNow });
+    assert(first.payload.action === "recommend" && first.session.pendingProposalIds.length >= 2, first.reply);
+    return { id, ids: [...first.session.pendingProposalIds] };
+  };
+  const checkProposalCart = (
+    r: Awaited<ReturnType<typeof handleTurn>>,
+    expected: string[],
+  ) => {
+    assert(r.payload.action === "cart_added", r.reply);
+    assert(
+      JSON.stringify(r.session.cart) === JSON.stringify(expected.map((itemId) => ({ itemId, qty: 1 }))),
+      "unexpected cart: " + JSON.stringify(r.session.cart) + "\n" + r.reply,
+    );
+    let sum = 0;
+    for (const id of expected) {
+      const item = getProposalItem(id);
+      assert(item, "item missing from menu");
+      sum += item!.price_kzt;
+      assert(r.reply.includes(item!.name) && r.reply.includes(item!.restaurant) && r.reply.includes(proposalPrice(item!.price_kzt)), r.reply);
+    }
+    assert(r.payload.totals?.subtotal === sum, r.reply);
+    assert(r.payload.totals?.delivery?.length, "delivery quote missing");
+    assert(/самовывоз или доставка/i.test(r.reply), r.reply);
+    assert(r.session.pendingProposalIds.length === 0, "proposal still pending");
+  };
+
+  await run("proposal RU first two complete delivery checkout", async () => {
+    for (const message of ["оба", "давайте эти два", "add first two"]) {
+      const p = await startProposal("proposal-two");
+      checkProposalCart(await handleTurn({ sessionId: p.id, message, nowOverride: proposalNow }), p.ids.slice(0, 2));
+    }
+    const p = await startProposal("proposal-checkout");
+    const added = await handleTurn({ sessionId: p.id, message: "Добавьте два блюда в корзину.", nowOverride: proposalNow });
+    checkProposalCart(added, p.ids.slice(0, 2));
+    assert(/порог/.test(added.reply) && /адрес/.test(added.reply), added.reply);
+    let last = added;
+    for (const message of ["доставка", "по городу", "Адрес: улица Абая 10", "к 20:00", "каспи"]) {
+      last = await handleTurn({ sessionId: p.id, message, nowOverride: proposalNow });
+      assert(last.payload.action === "checkout" && !last.order, message + ": " + last.reply);
+      assert(last.session.cart.length === 2, "checkout changed cart: " + last.reply);
+    }
+    const done = await handleTurn({ sessionId: p.id, message: "подтверждаю", nowOverride: proposalNow });
+    assert(done.order?.id, done.reply);
+    assert(
+      JSON.stringify(done.order!.items.map((i) => i.itemId)) === JSON.stringify(p.ids.slice(0, 2)),
+      "order items differ from selected proposal",
+    );
+    assert(done.order!.total === added.payload.totals!.subtotal, "order total mismatch");
+    assert(done.order!.fulfillment === "delivery", "wrong fulfillment");
+  });
+
+  await run("proposal KZ adds recommended dishes", async () => {
+    for (const message of ["қосыңыз", "себетке қос", "Бәрін қосыңыз", "Екі тағамды себетке қосыңыз."]) {
+      const p = await startProposal("proposal-kz", "Сәлем! Маған екі адамға бірдене, 7000 тг дейін");
+      const two = message.startsWith("Екі") ? 2 : p.ids.length;
+      checkProposalCart(await handleTurn({ sessionId: p.id, message, nowOverride: proposalNow }), p.ids.slice(0, two));
+    }
+    const p = await startProposal("proposal-kz-four");
+    checkProposalCart(
+      await handleTurn({ sessionId: p.id, message: "Екі тағамды себетке қосыңыз.", nowOverride: proposalNow }),
+      p.ids.slice(0, 2),
+    );
+  });
+
+  await run("proposal mixed language adds all and checks out", async () => {
+    for (const message of ["Сәлем, добавьте всё в корзину", "добавь их", "добавьте все", "беру", "оформляем", "осы блюдаларды қосыңыз"]) {
+      const p = await startProposal("proposal-mixed");
+      const r = await handleTurn({ sessionId: p.id, message, nowOverride: proposalNow });
+      checkProposalCart(r, p.ids);
+      const next = await handleTurn({ sessionId: p.id, message: "Самовывоз на 20:00, оплата Kaspi", nowOverride: proposalNow });
+      assert(!next.order && /Подтверждаете заказ/.test(next.reply), message + ": " + next.reply);
+      const done = await handleTurn({ sessionId: p.id, message: "подтверждаю", nowOverride: proposalNow });
+      assert(done.order?.items.length === p.ids.length, message + ": " + done.reply);
+    }
+  });
+
+  await run("proposal named dishes prefer proposal then menu", async () => {
+    const p = await startProposal("proposal-named");
+    const chosen = getProposalItem(p.ids[p.ids.length - 1])!;
+    checkProposalCart(
+      await handleTurn({ sessionId: p.id, message: "Добавьте «" + chosen.name + "»", nowOverride: proposalNow }),
+      [chosen.id],
+    );
+    const p2 = await startProposal("proposal-db");
+    checkProposalCart(
+      await handleTurn({ sessionId: p2.id, message: "Добавьте Плов чайханский", nowOverride: proposalNow }),
+      ["MK302"],
+    );
+    const p3 = await startProposal("proposal-db-other");
+    checkProposalCart(
+      await handleTurn({ sessionId: p3.id, message: "Добавьте Донер из курицы из Taksim", nowOverride: proposalNow }),
+      ["MK009"],
+    );
+  });
+
+  await run("proposal refuses unknown dishes and respects refusal", async () => {
+    const p = await startProposal("proposal-negative");
+    const unknown = await handleTurn({ sessionId: p.id, message: "Добавьте блюдо Дракон Марсианский", nowOverride: proposalNow });
+    assert(unknown.session.cart.length === 0, unknown.reply);
+    assert(!unknown.reply.includes("Дракон"), unknown.reply);
+    for (const message of ["Не добавляйте", "Қоспаңыз"]) {
+      const n = await startProposal("proposal-no");
+      const r = await handleTurn({ sessionId: n.id, message, nowOverride: proposalNow });
+      assert(r.session.cart.length === 0 && !r.order, r.reply);
+    }
+    const initial = await handleTurn({ sessionId: sid("proposal-none"), message: "добавь их", nowOverride: proposalNow });
+    assert(initial.session.cart.length === 0, initial.reply);
+  });
+
   const port = 3456;
   const adminPassword = process.env.ADMIN_PASSWORD?.trim() || "hidden-test-admin-password";
   const adminJar = new CookieJar();

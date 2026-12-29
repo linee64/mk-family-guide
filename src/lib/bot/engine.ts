@@ -450,6 +450,345 @@ function orderWarnings(session: Session): OrderWarning[] {
   return [...uniq.values()];
 }
 
+const proposalTokens = (text: string): string[] =>
+  fold(text).replace(/[^a-z0-9а-я]+/g, " ").trim().split(/\s+/).filter(Boolean);
+
+const wordSet = (text: string) => new Set(proposalTokens(text));
+
+const PROPOSAL_VERBS = wordSet(
+  "добавь добавьте добавить добавим добавляй добавляйте добавлю добавим " +
+  "положи положите положить положим закинь закиньте кинь киньте " +
+  "беру берём возьму возьмём возьмите взять " +
+  "давай давайте дайте дай " +
+  "оформи оформите оформить оформляем оформляй оформляйте оформлю оформляем " +
+  "заказываю заказываем заказать закажи закажите закажу " +
+  "собери соберите собрать подтверждаю подтверждаем " +
+  "қос қосыңыз қосыңызшы қосыңдар қосыңдаршы қосшы қосып қосайық қосыңыздар қоса бер қоса береміз " +
+  "алайын алайық аламын аламыз алам аламыз бер беріңіз беріңізші берші " +
+  "рәсімде рәсімдеңіз рәсімдейік рәсімдейміз рәсімдеңдер " +
+  "add take checkout order",
+);
+
+const PROPOSAL_FILLER = wordSet(
+  "в во на из к ко и а ну с со по же мне нам мы я вас вы " +
+  "пожалуйста плиз пж спасибо да тогда ладно ок окей хорошо отлично супер договорились " +
+  "согласен согласна согласны верно можно можете можешь хочу хотим " +
+  "всё все весь всю вся целиком полностью их его её они это эти этот эту те вот именно только " +
+  "корзину корзина корзине заказ заказа заказе заказу мою нашу мой наш " +
+  "блюдо блюда блюд блюдами позиция позицию позиции позиций позиции " +
+  "сет сета набор набора вариант варианты варианта " +
+  "оба обе обоих двумя оба- " +
+  "первый первые первое первую первая второй второе вторую вторая третий третье третью третья четвёртый четвёртое " +
+  "последний последнее последнюю " +
+  "одну один одно одна два две двух двое три трёх тре трёх четыре четырёх пять пяти шесть семь восемь девять десять " +
+  "штуки штук шт по одной одному " +
+  "предложенные предложенное предложенных предложенный предложенную " +
+  "рекомендованные рекомендованное выбранные выбранное выбранный " +
+  "списка меню " +
+  "себет себетке себетіме себетімді себетке " +
+  "блюдаларды тағам тағамды тағамдар тағамдарды тағамы асты ас сетті сет " +
+  "бәрін бәрі барлығын барлығы барлық түгел түгелімен толық " +
+  "осы осыны осыларды осылар осының мына мынаны мыналарды сол соны соларды оны оларды " +
+  "екі екеуін екеуі екеуін де бір біреуін үш бес алты жеті сегіз тоғыз он " +
+  "алғашқы бірінші біріншісін екінші екіншісін үшінші үшіншісін соңғы " +
+  "маған бізге де да пен мен бен және " +
+  "иә жарайды келістім келістік болады мақұл растаймын " +
+  "тапсырысқа тапсырысты тапсырыс беремін берейік береміз береміз " +
+  "қой қойыңыз өтінемін рахмет сәлем " +
+  "самовывоз самовывозом доставка доставку доставкой по городу в пригород жеткізу " +
+  "the to cart my please all both first two three four five it them this these yes ok dishes dish of and",
+);
+
+const PROPOSAL_COUNTS: Record<string, number> = Object.fromEntries(
+  (
+    [
+      [1, "один одно одна одну одном бір біреуін one"],
+      [2, "два две двух двое оба обе обоих двумя екі екеуін екеуі two both"],
+      [3, "три трёх үш three"],
+      [4, "четыре четырёх four"],
+      [5, "пять пяти бес five"],
+      [6, "шесть алты six"],
+      [7, "семь жеті seven"],
+      [8, "восемь сегіз eight"],
+      [9, "девять тоғыз nine"],
+      [10, "десять он ten"],
+    ] as Array<[number, string]>
+  ).flatMap(([n, words]) => proposalTokens(words).map((w) => [w, n])),
+);
+
+const WORD_SUFFIXES = new Set(
+  ("а я у ю ы и е о й ь ый ий ой ая яя ое ее ые ие ую юю ого его ому ему ым им ых их ом ем ам ям ами ями ах ях ов ев ью " +
+   "ны ни ды ди ты ти н лар лер дар дер тар тер ларды лерди дарды дерди тарды терди га ге ка ке нан нен дан ден тан тен")
+    .split(" ")
+    .map(fold),
+);
+
+function sameDishWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  const short = a.length <= b.length ? a : b;
+  const long = a.length <= b.length ? b : a;
+  if (short.length >= 3 && long.startsWith(short) && WORD_SUFFIXES.has(long.slice(short.length))) return true;
+  let common = 0;
+  while (common < short.length && a[common] === b[common]) common++;
+  return (
+    common >= 3 &&
+    WORD_SUFFIXES.has(a.slice(common)) &&
+    WORD_SUFFIXES.has(b.slice(common))
+  );
+}
+
+const DISH_LINKS = wordSet("с со и в во на из по без к пен мен бен және");
+
+function containsTokens(haystack: string[], needle: string[]): boolean {
+  if (!needle.length || needle.length > haystack.length) return false;
+  for (let i = 0; i <= haystack.length - needle.length; i++) {
+    if (needle.every((w, j) => sameDishWord(w, haystack[i + j]))) return true;
+  }
+  return false;
+}
+
+function proposalDishMatches(query: string[], item: MenuItem): boolean {
+  const name = proposalTokens(item.name);
+  const meaningful = query.filter((w) => !DISH_LINKS.has(w));
+  return meaningful.length > 0 && meaningful.every((w) => name.some((n) => sameDishWord(w, n)));
+}
+
+function findProposalNamedDish(
+  query: string[],
+  proposed: MenuItem[],
+  restaurant?: string,
+  preferred?: MenuItem[],
+): MenuItem | undefined {
+  const meaningful = query.filter((w) => !DISH_LINKS.has(w));
+  if (!meaningful.length) return undefined;
+  const exact = (item: MenuItem) => {
+    const name = proposalTokens(item.name).filter((w) => !DISH_LINKS.has(w));
+    return name.length === meaningful.length && name.every((w, i) => sameDishWord(w, meaningful[i]));
+  };
+  const inScope = (item: MenuItem) => !restaurant || item.restaurant === restaurant;
+  const local = proposed.filter(inScope);
+  const fromProposal = local.find(exact) ?? local.find((item) => proposalDishMatches(meaningful, item));
+  if (fromProposal) return fromProposal;
+
+  const db = allItems().filter(inScope).filter((item) => proposalDishMatches(meaningful, item));
+  if (!db.length) return undefined;
+  const proposalRestaurants = new Set(proposed.map((item) => item.restaurant));
+  const exactDb = db.filter(exact);
+  const pool = exactDb.length ? exactDb : db;
+  return (
+    pool.find((item) => proposalRestaurants.has(item.restaurant) && exactDb.includes(item)) ??
+    preferred?.map((p) => pool.find((item) => item.id === p.id)).find((item): item is MenuItem => Boolean(item)) ??
+    pool.find((item) => proposalRestaurants.has(item.restaurant)) ??
+    [...pool].sort((a, b) => a.price_kzt - b.price_kzt)[0]
+  );
+}
+
+function acceptProposedSet(
+  session: Session,
+  folded: string,
+  turn: Partial<Slots> | undefined,
+  rulesApplied: string[],
+  nowMin: number,
+): EnginePayload | null {
+  const proposed = (session.pendingProposalIds ?? [])
+    .map((id) => getItem(id))
+    .filter((item): item is MenuItem => Boolean(item));
+  if (!proposed.length || turn?.reset) return null;
+
+  let text = fold(folded);
+  // "төрт" means four in Kazakh; folded, it is identical to the Russian word for cake.
+  text = text.replace(/торт(?=\s+(тагам|блюда|блюдо))/g, "4");
+  const tokens = proposalTokens(text);
+  if (!tokens.length) return null;
+  const spaced = " " + tokens.join(" ") + " ";
+  if (
+    tokens.some((w) => ["не", "нет", "жок", "без", "кроме", "don", "dont", "not", "нельзя", "вместо", "емес"].includes(w)) ||
+    /(^| )(коспа[а-я]*|алмай[а-я]*|керек емес)( |$)/.test(spaced)
+  ) {
+    return null;
+  }
+
+  const hasVerb = tokens.some((w) => PROPOSAL_VERBS.has(w));
+  const toCart = tokens.some((w) => /^(корзин[а-я]*|себет[а-я]*)$/.test(w)) || / (тапсырыс) (беремин|беремиз|берейик|бериниз) /.test(spaced);
+  const yes = /^(да|хорошо|ок|окей|верно|отлично|согласен|согласна|согласны|иа|жарайды|келистик|болады|макул|yes|ok)$/.test(tokens.join(" "));
+  const shortChoice =
+    tokens.some((w) => ["все", "оба", "обе", "барин", "барлыгын", "екеуин"].includes(w) || PROPOSAL_COUNTS[w] !== undefined) &&
+    tokens.some((w) => w.startsWith("блюд") || w.startsWith("тагам") || ["все", "оба", "обе", "барин", "барлыгын", "екеуин"].includes(w));
+  if (!hasVerb && !toCart && !yes && !shortChoice) return null;
+
+  // Preserve checkout of an existing cart; only a fresh explicit addition uses a pending proposal there.
+  if (session.cart.length) {
+    const explicitAdd = tokens.some((w) => /^(добав|полож|закин)/.test(w) || ["кос", "косыныз", "косынызшы", "косындар", "косшы", "косып", "add"].includes(w)) || toCart;
+    if (!explicitAdd || tokens.some((w) => w.startsWith("оформ"))) return null;
+  }
+
+  // Never interpret a new request for recommendations as acceptance.
+  if (
+    tokens.some((w) => /^(друг|посовет|порекоменд|подбер|подбери|покаж)/.test(w)) ||
+    turn?.budgetKzt !== undefined ||
+    turn?.headcount !== undefined
+  ) {
+    return null;
+  }
+
+  const restaurant = detectRestaurant(text);
+  let remainderText = spaced;
+  if (restaurant) {
+    const aliases = [
+      "afsona family", "афсона family", "афсона фэмили", "afsona", "афсона", "афсоны",
+      "taksim fast food", "taksim", "таксим", "wok point", "вок поинт", "wok", "вок",
+      "friday", "фрайдей", "nan cakes bakes", "nan cakes", "nan", "нан",
+      "sarqyt", "саркыт", "travelers coffee", "traveler s coffee", "traveler",
+    ];
+    for (const alias of aliases) remainderText = remainderText.split(" " + alias + " ").join(" ресторан ");
+  }
+
+  const slots = session.slots;
+  // Checkout details supplied in the same message are already parsed into slots.
+  let combinedCheckout = false;
+  if (turn?.address || turn?.requestedTime || turn?.requestedInMinutes || turn?.payment || turn?.guestName || turn?.zone || turn?.fulfillment) {
+    combinedCheckout = true;
+  }
+  if (combinedCheckout) {
+    remainderText = remainderText
+      .replace(/ (адрес|улица|улице|улицу|ул|мкр|проспект|пр) .*/, " ")
+      .replace(/ (к|в|на) \d{1,2} \d{2}(?= )/g, " ")
+      .replace(/ через \d+ мин[а-я]*/g, " ")
+      .replace(/ (имя|меня зовут|зовут) [a-zа-я]+/g, " ");
+    if (turn?.payment) remainderText = remainderText.replace(/ (оплата|оплату|kaspi|каспи|картой|карта|наличные|наличными|наличка)(?= )/g, " ");
+    if (turn?.zone === "suburb") remainderText = remainderText.replace(/ (нур сити|нур|келешек|заречный|пригород|пригороде)(?= )/g, " ");
+  }
+
+  const isFiller = (w: string) =>
+    PROPOSAL_VERBS.has(w) || PROPOSAL_FILLER.has(w) || w === "ресторан" || w.startsWith("ресторан") || /^\d+$/.test(w);
+
+  let selected: MenuItem[] = [];
+  const remaining = proposalTokens(remainderText).filter((w) => !isFiller(w));
+  const meaningfulRemaining = remaining.filter((w) => !DISH_LINKS.has(w));
+
+  // Prefer full dish names from the actual proposal, including names whose words are also command words.
+  const fullProposed = proposed.filter(
+    (item) => (!restaurant || item.restaurant === restaurant) && containsTokens(tokens, proposalTokens(item.name)),
+  );
+
+  const preferred = matchRequestedDishes(text, restaurant ?? proposed[0].restaurant);
+  if (fullProposed.length) {
+    const fullWords = fullProposed.flatMap((item) => proposalTokens(item.name));
+    const uncovered = meaningfulRemaining.filter((w) => !fullWords.some((n) => sameDishWord(w, n)));
+    if (!uncovered.length) {
+      selected = fullProposed.filter(
+        (item) =>
+          !fullProposed.some(
+            (other) =>
+              other.id !== item.id &&
+              proposalTokens(other.name).length > proposalTokens(item.name).length &&
+              containsTokens(proposalTokens(other.name), proposalTokens(item.name)),
+          ),
+      );
+    }
+  }
+
+  if (!selected.length && meaningfulRemaining.length) {
+    const single = findProposalNamedDish(meaningfulRemaining, proposed, restaurant, preferred);
+    if (single) {
+      selected = [single];
+    } else {
+      const segments = remainderText
+        .trim()
+        .split(/\s+(?:и|пен|мен|бен|жане|and)\s+/)
+        .map((part) => proposalTokens(part).filter((w) => !isFiller(w) && !DISH_LINKS.has(w)))
+        .filter((part) => part.length > 0);
+      const multiple = segments.map((part) => findProposalNamedDish(part, proposed, restaurant, preferred));
+      if (segments.length > 1 && multiple.every(Boolean)) {
+        selected = multiple.filter((item, i): item is MenuItem => Boolean(item) && multiple.findIndex((x) => x?.id === item?.id) === i);
+      }
+    }
+    if (!selected.length) {
+      const p = payloadBase(session, "dish_not_found");
+      const strongAdd = tokens.some((w) => /^(добав|полож)/.test(w)) || tokens.some((w) => w.startsWith("косы")) || toCart;
+      if (!strongAdd) return null;
+      p.facts.push("Не добавил блюдо: не удалось точно определить его в меню. Выберите блюдо из предложенных или назовите его полностью.");
+      p.questions.push("Какое блюдо добавить?");
+      p.rulesApplied = rulesApplied;
+      return p;
+    }
+  }
+
+  if (!selected.length) {
+    const all = tokens.some((w) => ["все", "весь", "всю", "вся", "целиком", "полностью", "барин", "бари", "барлыгын", "барлыгы", "барлык", "тугел", "тугелимен", "толык", "all"].includes(w));
+    const selectionTokens = proposalTokens(remainderText);
+    const countToken = selectionTokens.find((w) => PROPOSAL_COUNTS[w] !== undefined || /^\d+$/.test(w));
+    const count = countToken ? (/^\d+$/.test(countToken) ? Number(countToken) : PROPOSAL_COUNTS[countToken]) : undefined;
+
+    const ordinals: Array<[string[], number]> = [
+      [proposalTokens("первый первое первую первая первая бірінші біріншісін"), 0],
+      [proposalTokens("второй второе вторую вторая екінші екіншісін"), 1],
+      [proposalTokens("третий третье третью третья үшінші үшіншісін"), 2],
+      [proposalTokens("четвёртый четвёртое"), 3],
+      [proposalTokens("последний последнее последнюю соңғы"), proposed.length - 1],
+    ];
+    const ordinal = ordinals.find(([words]) => selectionTokens.some((w) => words.includes(w)));
+    if (all) selected = proposed;
+    else if (count !== undefined) {
+      if (count <= 0) return null;
+      selected = proposed.slice(0, count);
+    } else if (ordinal) {
+      selected = proposed[ordinal[1]] ? [proposed[ordinal[1]]] : [];
+    } else selected = proposed;
+  }
+
+  if (!selected.length) return null;
+  // Resolve once more from the menu; never use prices or names supplied by the guest.
+  const dbItems = selected.map((item) => getItem(item.id)).filter((item): item is MenuItem => Boolean(item));
+  if (dbItems.length !== selected.length) return null;
+  for (const item of dbItems) addToCart(session, item.id, 1);
+  session.pendingProposalIds = [];
+  // Accepting a proposal fills the cart; the final order still needs confirmation.
+  slots.confirm = false;
+
+  const p = payloadBase(session, "cart_added");
+  const cart = cartView(session);
+  const quotes = quoteDelivery(session);
+  p.facts.push("Добавил в корзину. Ваша корзина:");
+  for (const restaurantName of [...new Set(cart.map((line) => line.restaurant))]) {
+    p.facts.push(restaurantName + ":");
+    for (const line of cart.filter((l) => l.restaurant === restaurantName)) {
+      p.facts.push(
+        line.qty === 1
+          ? "• " + line.name + " ×1 — " + formatKzt(line.price_kzt)
+          : "• " + line.name + " ×" + line.qty + " — " + formatKzt(line.price_kzt * line.qty) + " (" + formatKzt(line.price_kzt) + " за шт.)",
+      );
+    }
+  }
+  p.facts.push("Подытог: " + formatKzt(cartSubtotal(session)) + ".");
+  if (slots.fulfillment === "pickup") {
+    p.facts.push("Самовывоз в часы работы ресторана.");
+  } else {
+    if (!slots.zone) p.facts.push("Доставка рассчитывается отдельно по каждому ресторану (сейчас — по городу):");
+    for (const q of quotes) p.facts.push(q.feeNote);
+  }
+  for (const item of dbItems) p.warnings.push(...itemWarnings(item, slots));
+  p.warnings = [...new Set(p.warnings)];
+  p.totals = { subtotal: cartSubtotal(session), delivery: slots.fulfillment === "pickup" ? [] : quotes };
+  p.rulesApplied = rulesApplied;
+  session.lastAsked = "checkout";
+
+  if (!slots.fulfillment) {
+    p.questions.push("Самовывоз или доставка? Для доставки укажите зону (по городу или пригород), адрес и время — после этого оформим заказ.");
+  } else if (slots.fulfillment === "delivery" && !slots.zone) {
+    p.questions.push("Доставка по городу (бесплатно от 7 000 ₸) или в пригород: Нур-Сити, Келешек, Заречный (от 15 000 ₸)?");
+  } else if (slots.fulfillment === "delivery" && !slots.address) {
+    p.questions.push("Напишите адрес доставки.");
+  } else if (!slots.requestedTime && !slots.requestedInMinutes) {
+    p.questions.push("К какому времени? Ближайшее реальное окно — " + nextDeliverySlot(nowMin).hhmm + ".");
+  } else if (!slots.payment) {
+    p.questions.push("Оплата: Kaspi, карта или наличные?");
+  } else {
+    p.questions.push("Подтверждаете заказ?");
+  }
+  return p;
+}
+
 export async function runEngine(
   session: Session,
   folded: string,
@@ -559,6 +898,11 @@ export async function runEngine(
   }
 
   const requested = matchRequestedDishes(folded, slots.restaurant);
+  if (/^торт\s+тагам|\sторт\s+тагам/.test(folded) && session.pendingProposalIds?.length) {
+    const acceptedKazakh = acceptProposedSet(session, folded, turn, rulesApplied, clock.minutes);
+    if (acceptedKazakh) return { payload: acceptedKazakh };
+  }
+
   if (/торт/.test(folded)) {
     const cakeSegment = folded.split(/\s+и\s+|,\s*/).find((part) => /торт/.test(part)) || folded;
     const cakeRestaurant = detectRestaurant(cakeSegment) || "NAN Cakes&Bakes";
@@ -588,6 +932,9 @@ export async function runEngine(
       return { payload: p };
     }
   }
+
+  const accepted = acceptProposedSet(session, folded, turn, rulesApplied, clock.minutes);
+  if (accepted) return { payload: accepted };
 
   const freshDish = requested.length > 0 && !/подтверд|оформля/.test(folded);
   const checkoutish = /доставк|самовывоз|по городу|нур|келешек|зареч|каспи|карт|налич|подтверд|адрес|к \d{1,2}[:.]\d{2}|на \d{1,2}[:.]\d{2}|оформ/.test(folded);
