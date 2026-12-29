@@ -494,7 +494,7 @@ export default function AdminPage() {
                 <Kpi tone="amber" icon={<ShoppingBag size={20} />} label="Всего заказов" value={String(dashboard.live.orders)} />
                 <Kpi tone="green" icon={<Wallet size={20} />} label="Выручка" value={formatKzt(dashboard.live.revenue_kzt)} />
                 <Kpi tone="latte" icon={<Receipt size={20} />} label="Средний чек" value={formatKzt(dashboard.live.avg_check_kzt)} />
-                <Kpi tone="cocoa" icon={<Target size={20} />} label="Конверсия сессий" value={dashboard.live.conversion_pct + "%"} />
+                <Kpi tone="cocoa" icon={<TrendingUp size={20} />} label="Конверсия сессий" value={dashboard.live.conversion_pct + "%"} />
               </div>
               <p className="admin-note">
                 <MessageCircle size={15} />

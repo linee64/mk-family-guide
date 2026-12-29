@@ -2405,3 +2405,19 @@ select.ui-input { cursor: pointer; }
   .wx-cart-fab { gap: 5px; padding: 0 9px 0 8px; font-size: 0.78rem; }
   .wx-avatar { width: 38px; height: 38px; }
 }
+
+/* Admin KPI icons: override `.kpi span` (display:block, muted color) so icons are centered and contrasting */
+.admin-kpi .admin-kpi-icon {
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+.admin-kpi.tone-amber .admin-kpi-icon { color: #fffdf5; }
+.admin-kpi .admin-kpi-icon svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.admin-link-icon svg, .admin-empty-art svg, .admin-section-icon svg { display: block; flex: 0 0 auto; }
